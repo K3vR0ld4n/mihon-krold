@@ -107,32 +107,61 @@ jobs:
             UPSTREAM_URL=$(gh api repos/mihonapp/mihon/releases/latest --jq '.html_url')
           fi
 
+          CURRENT_VERSION=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)"/\1/')
+          KROLD_TAG="${UPSTREAM_TAG}-krold"
+
           echo "Latest upstream release: $UPSTREAM_TAG ($UPSTREAM_URL)"
+          echo "Current fork versionName: $CURRENT_VERSION"
           echo "tag=$UPSTREAM_TAG" >> "$GITHUB_OUTPUT"
           echo "url=$UPSTREAM_URL" >> "$GITHUB_OUTPUT"
 
+          IS_NEWER=$(python3 - "$UPSTREAM_TAG" "$CURRENT_VERSION" "$INPUT_TAG" <<'PY'
+          import re, sys
+          up, cur, forced = sys.argv[1], sys.argv[2], sys.argv[3]
+          if forced:
+              print("true")
+              raise SystemExit(0)
+          def parse(v):
+              nums = re.findall(r'\d+', v)
+              return tuple(int(x) for x in nums[:3]) if nums else (0, 0, 0)
+          print("true" if parse(up) > parse(cur) else "false")
+          PY
+          )
+
+          if [ "$IS_NEWER" != "true" ] || gh release view "$KROLD_TAG" >/dev/null 2>&1; then
+            echo "Already at or ahead of $UPSTREAM_TAG (fork=$CURRENT_VERSION). Nothing to do."
+            echo "needs_sync=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           git remote add upstream https://github.com/mihonapp/mihon.git 2>/dev/null || true
           git fetch upstream "refs/tags/$UPSTREAM_TAG:refs/tags/$UPSTREAM_TAG" --no-tags
+          git fetch upstream main --no-tags
 
-          if git merge-base --is-ancestor "refs/tags/$UPSTREAM_TAG" HEAD; then
-            echo "Already synced with $UPSTREAM_TAG. Nothing to do."
-            echo "needs_sync=false" >> "$GITHUB_OUTPUT"
+          BASE_MAIN=$(git merge-base HEAD upstream/main)
+          if git merge-base --is-ancestor "$BASE_MAIN" "refs/tags/$UPSTREAM_TAG"; then
+            MERGE_REF="refs/tags/$UPSTREAM_TAG"
           else
-            echo "New upstream release detected: $UPSTREAM_TAG"
-            echo "needs_sync=true" >> "$GITHUB_OUTPUT"
+            # Hotfix tag cut from an older release branch while our fork tracks upstream/main
+            MERGE_REF="upstream/main"
           fi
+
+          echo "New upstream release detected: $UPSTREAM_TAG (merge target: $MERGE_REF)"
+          echo "merge_ref=$MERGE_REF" >> "$GITHUB_OUTPUT"
+          echo "needs_sync=true" >> "$GITHUB_OUTPUT"
 
       - name: Attempt clean merge with upstream tag
         id: merge
         if: steps.check.outputs.needs_sync == 'true'
         env:
           UPSTREAM_TAG: ${{ steps.check.outputs.tag }}
+          MERGE_REF: ${{ steps.check.outputs.merge_ref }}
         run: |
           set -euo pipefail
           git config user.name "Mihon Krold Sync Bot"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          if git merge --no-edit "refs/tags/$UPSTREAM_TAG" -m "Merge upstream Mihon $UPSTREAM_TAG"; then
+          if git merge --no-edit "$MERGE_REF" -m "Merge upstream Mihon $UPSTREAM_TAG"; then
             echo "Clean merge succeeded."
             echo "merged=true" >> "$GITHUB_OUTPUT"
             echo "conflicts=" >> "$GITHUB_OUTPUT"
@@ -216,7 +245,7 @@ jobs:
             --title "Mihon Krold ${UPSTREAM_TAG}" \
             --notes "Sincronización automática con Mihon oficial [${UPSTREAM_TAG}](${UPSTREAM_URL}).
 
-          Incluye todas las mejoras de **Mihon Krold** (galería Extras: Portadas MangaDex, Danbooru, Yande.re, Pixiv y Zerochan) con todos los tests y compilación verificados en CI.
+          Incluye todas las mejoras de **Mihon Krold** (Galería: Portadas MangaDex, Danbooru, Yande.re, Pixiv y Zerochan) con todos los tests y compilación verificados en CI.
 
           - **Recomendado (actualizador interno / universal):** \`mihon-krold-${UPSTREAM_TAG}-foss.apk\`
           - **Más liviano (teléfonos modernos ARM64):** \`mihon-krold-arm64-v8a-${UPSTREAM_TAG}.apk\`"
@@ -264,7 +293,7 @@ jobs:
             DETAILS="Cuando Mihon modifica archivos en \`.github/workflows/\`, GitHub exige un push manual desde local."
           fi
 
-          EXISTING=$(gh issue list --state open --search "\"Upstream Sync\" \"${UPSTREAM_TAG}\" in:title" --json url --jq '.[0].url // empty')
+          EXISTING=$(gh issue list --state open --search "\"Upstream Sync\" \"${UPSTREAM_TAG}\" in:title" --json url --jq '.[0].url // empty' 2>/dev/null || true)
           if [ -n "$EXISTING" ]; then
             echo "An open alert issue already exists: $EXISTING"
             exit 0
@@ -280,8 +309,8 @@ jobs:
 
           ### Cómo resolverlo rápido en local
           \`\`\`bash
-          git fetch upstream tag ${UPSTREAM_TAG}
-          git merge ${UPSTREAM_TAG}
+          git fetch upstream main
+          git merge upstream/main
           # Resolver los conflictos listados arriba, luego:
           git commit && git push origin main
           \`\`\`
@@ -291,8 +320,8 @@ jobs:
           ISSUE_URL=$(gh issue create \
             --title "$ISSUE_TITLE" \
             --assignee "$REPO_OWNER" \
-            --body "$BODY")
-          echo "Created alert issue: $ISSUE_URL"
+            --body "$BODY" 2>/dev/null || echo "${RUN_URL}")
+          echo "Created alert issue (or fallback URL): $ISSUE_URL"
 
           export ISSUE_URL REASON DETAILS
           python3 - <<'PY' || echo "Warning: optional SMTP email failed; GitHub Issue notification was still created."
