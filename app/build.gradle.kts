@@ -35,7 +35,7 @@ android {
     namespace = "eu.kanade.tachiyomi"
 
     defaultConfig {
-        applicationId = "app.mihon"
+        applicationId = "app.mihon.krold"
 
         versionCode = 41
         versionName = "0.21.3"
@@ -88,8 +88,6 @@ android {
 
         create("foss") {
             initWith(release)
-
-            applicationIdSuffix = ".foss"
 
             matchingFallbacks.addAll(commonMatchingFallbacks)
         }

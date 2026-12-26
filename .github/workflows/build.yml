@@ -1,5 +1,6 @@
-name: Build & Test
+name: Build & Test Mihon Krold
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - '**'
@@ -22,16 +23,12 @@ permissions:
 
 jobs:
   build:
-    name: Build & Test App
+    name: Build & Test Mihon Krold
     runs-on: 'ubuntu-26.04'
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Dependency Review
-        if: github.event_name == 'pull_request'
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
 
       - name: Set up JDK
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -41,8 +38,6 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-        with:
-          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
       - name: Check code format
         run: ./gradlew spotlessCheck
@@ -61,17 +56,28 @@ jobs:
           name: test-report-${{ github.sha }}
           path: app/build/reports/tests/testDebugUnitTest
 
-      - name: Build app
-        run: ./gradlew assembleRelease -Pdist=ci
+      - name: Decode signing keystore
+        run: echo "$SIGNING_KEY" | base64 -d > "${{ runner.temp }}/krold.keystore"
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
 
-      - name: Upload APK
+      - name: Build Mihon Krold FOSS APK
+        run: ./gradlew assembleFoss -Pdist=foss
+        env:
+          MIHON_GITHUB_RELEASE: true
+          storeFile: ${{ runner.temp }}/krold.keystore
+          storePassword: ${{ secrets.KEY_STORE_PASSWORD }}
+          keyAlias: ${{ secrets.ALIAS }}
+          keyPassword: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Upload ARM64 APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: arm64-v8a-${{ github.sha }}
-          path: app/build/outputs/apk/release/app-arm64-v8a-release.apk
+          name: mihon-krold-arm64-v8a-${{ github.sha }}
+          path: app/build/outputs/apk/foss/app-arm64-v8a-foss.apk
 
-      - name: Upload mapping
+      - name: Upload Universal APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mapping-${{ github.sha }}
-          path: app/build/outputs/mapping/release
+          name: mihon-krold-universal-${{ github.sha }}
+          path: app/build/outputs/apk/foss/app-universal-foss.apk

@@ -37,11 +37,7 @@ class AppUpdateChecker(
 }
 
 val GITHUB_REPO: String by lazy {
-    if (isNightlyBuildType) {
-        "mihonapp/mihon-preview"
-    } else {
-        "mihonapp/mihon"
-    }
+    "K3vR0ld4n/mihon-krold"
 }
 
 val RELEASE_TAG: String by lazy {
