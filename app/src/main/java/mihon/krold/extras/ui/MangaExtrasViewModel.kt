@@ -1,8 +1,11 @@
 package mihon.krold.extras.ui
 
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -141,25 +144,25 @@ class MangaExtrasViewModel(
     }
 
     fun selectTab(tab: ExtraSourceTab) {
-        state.update { it.copy(selectedTab = tab) }
+        state.update { it.copy(selectedTab = tab, selectedIds = emptySet()) }
         loadTabIfNeeded(tab, force = false)
     }
 
     fun setContentType(contentType: ExtraContentType) {
         if (state.value.filters.contentType == contentType) return
-        state.update { it.copy(filters = it.filters.copy(contentType = contentType)) }
+        state.update { it.copy(filters = it.filters.copy(contentType = contentType), selectedIds = emptySet()) }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
     fun setRatingFilter(ratingFilter: ExtraRatingFilter) {
         if (state.value.filters.ratingFilter == ratingFilter) return
-        state.update { it.copy(filters = it.filters.copy(ratingFilter = ratingFilter)) }
+        state.update { it.copy(filters = it.filters.copy(ratingFilter = ratingFilter), selectedIds = emptySet()) }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
     fun setCoverLocale(locale: CoverLocaleFilter) {
         if (state.value.filters.coverLocale == locale) return
-        state.update { it.copy(filters = it.filters.copy(coverLocale = locale)) }
+        state.update { it.copy(filters = it.filters.copy(coverLocale = locale), selectedIds = emptySet()) }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
@@ -172,7 +175,7 @@ class MangaExtrasViewModel(
     }
 
     fun applyFilters(newFilters: ExtrasFilterState) {
-        state.update { it.copy(filters = newFilters, showFilterSheet = false) }
+        state.update { it.copy(filters = newFilters, showFilterSheet = false, selectedIds = emptySet()) }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
@@ -181,13 +184,163 @@ class MangaExtrasViewModel(
             it.copy(
                 filters = ExtrasFilterState(ratingFilter = it.settings.defaultRatingFilter),
                 showFilterSheet = false,
+                selectedIds = emptySet(),
             )
         }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
     fun refreshActiveTab() {
+        state.update { it.copy(selectedIds = emptySet()) }
         loadTabIfNeeded(state.value.selectedTab, force = true)
+    }
+
+    fun toggleSelection(imageId: String) {
+        state.update { cur ->
+            val next = if (imageId in cur.selectedIds) cur.selectedIds - imageId else cur.selectedIds + imageId
+            cur.copy(selectedIds = next)
+        }
+    }
+
+    fun selectAllInActiveTab() {
+        val items = state.value.tabs[state.value.selectedTab]?.result?.items.orEmpty()
+        state.update { it.copy(selectedIds = items.mapTo(linkedSetOf()) { img -> img.id }) }
+    }
+
+    fun invertSelectionInActiveTab() {
+        val items = state.value.tabs[state.value.selectedTab]?.result?.items.orEmpty()
+        state.update { cur ->
+            val inverted = items.mapNotNullTo(linkedSetOf()) { img ->
+                img.id.takeIf { id -> id !in cur.selectedIds }
+            }
+            cur.copy(selectedIds = inverted)
+        }
+    }
+
+    fun clearSelection() {
+        state.update { it.copy(selectedIds = emptySet()) }
+    }
+
+    fun saveSelectedImages(context: Context) {
+        val cur = state.value
+        if (cur.batchTotal > 0) return
+        val selected = cur.tabs[cur.selectedTab]?.result?.items
+            ?.filter { it.id in cur.selectedIds }
+            .orEmpty()
+        if (selected.isEmpty()) return
+
+        viewModelScope.launch {
+            state.update {
+                it.copy(
+                    selectedIds = emptySet(),
+                    batchDone = 0,
+                    batchTotal = selected.size,
+                    batchIsSharing = false,
+                )
+            }
+            val mangaTitle = DiskUtil.buildValidFilename(
+                state.value.manga?.title.orEmpty().ifBlank { "Manga" },
+            ).take(80)
+            var savedCount = 0
+            try {
+                selected.forEachIndexed { idx, img ->
+                    runCatching {
+                        val resolved = ensureBestUrls(img)
+                        val bytes = downloadValidImageBytes(resolved, preferOriginal = true)
+                        withContext(Dispatchers.IO) {
+                            imageSaver.save(
+                                Image.Page(
+                                    inputStream = { ByteArrayInputStream(bytes) },
+                                    name = "${mangaTitle}_${resolved.source.name.lowercase()}_${resolved.id}",
+                                    location = Location.Pictures.create("Gallery"),
+                                ),
+                            )
+                        }
+                        savedCount++
+                    }.onFailure { logcat(LogPriority.ERROR, it) }
+                    state.update { it.copy(batchDone = idx + 1) }
+                }
+            } finally {
+                state.update { it.copy(batchDone = 0, batchTotal = 0) }
+            }
+
+            val message = when {
+                savedCount == 0 -> context.stringResource(MR.strings.krold_extras_error_saving)
+                savedCount == selected.size -> context.stringResource(MR.strings.krold_extras_batch_saved, savedCount)
+                else -> context.stringResource(MR.strings.krold_extras_batch_saved_partial, savedCount, selected.size)
+            }
+            snackbarHostState.showSnackbar(message, withDismissAction = true)
+        }
+    }
+
+    fun shareSelectedImages(context: Context) {
+        val cur = state.value
+        if (cur.batchTotal > 0) return
+        val selected = cur.tabs[cur.selectedTab]?.result?.items
+            ?.filter { it.id in cur.selectedIds }
+            .orEmpty()
+        if (selected.isEmpty()) return
+
+        viewModelScope.launch {
+            state.update {
+                it.copy(
+                    selectedIds = emptySet(),
+                    batchDone = 0,
+                    batchTotal = selected.size,
+                    batchIsSharing = true,
+                )
+            }
+            val mangaTitle = DiskUtil.buildValidFilename(
+                state.value.manga?.title.orEmpty().ifBlank { "Manga" },
+            ).take(80)
+            val uris = mutableListOf<Uri>()
+            try {
+                selected.forEachIndexed { idx, img ->
+                    runCatching {
+                        val resolved = ensureBestUrls(img)
+                        val bytes = downloadValidImageBytes(resolved, preferOriginal = false)
+                        val uri = withContext(Dispatchers.IO) {
+                            imageSaver.save(
+                                Image.Page(
+                                    inputStream = { ByteArrayInputStream(bytes) },
+                                    name = "${mangaTitle}_${resolved.source.name.lowercase()}_${resolved.id}",
+                                    location = Location.Cache,
+                                ),
+                            )
+                        }
+                        uris.add(uri)
+                    }.onFailure { logcat(LogPriority.ERROR, it) }
+                    state.update { it.copy(batchDone = idx + 1) }
+                }
+            } finally {
+                state.update { it.copy(batchDone = 0, batchTotal = 0) }
+            }
+
+            if (uris.isEmpty()) {
+                snackbarHostState.showSnackbar(
+                    context.stringResource(MR.strings.krold_extras_error_sharing),
+                    withDismissAction = true,
+                )
+                return@launch
+            }
+
+            withContext(Dispatchers.Main) {
+                if (uris.size == 1) {
+                    context.startActivityOrToast(uris.first().toShareIntent(context))
+                } else {
+                    val clip = ClipData.newRawUri(null, uris.first()).apply {
+                        uris.drop(1).forEach { addItem(ClipData.Item(it)) }
+                    }
+                    val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                        type = "image/*"
+                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                        clipData = clip
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivityOrToast(Intent.createChooser(intent, null))
+                }
+            }
+        }
     }
 
     fun loadMore() {
@@ -422,12 +575,14 @@ class MangaExtrasViewModel(
             val prev = state.value.override ?: MangaExtraOverride()
             val updated = when (tab) {
                 ExtraSourceTab.DANBOORU -> {
-                    resolvedDanbooruTag = cleanTag to 0
-                    prev.copy(danbooruTag = cleanTag)
+                    val booruTag = if (cleanTag.contains(' ')) TitleCleaner.toBooruSlug(cleanTag) else cleanTag
+                    resolvedDanbooruTag = booruTag to 0
+                    prev.copy(danbooruTag = booruTag)
                 }
                 ExtraSourceTab.YANDERE -> {
-                    resolvedYandereTag = cleanTag to 0
-                    prev.copy(yandereTag = cleanTag)
+                    val booruTag = if (cleanTag.contains(' ')) TitleCleaner.toBooruSlug(cleanTag) else cleanTag
+                    resolvedYandereTag = booruTag to 0
+                    prev.copy(yandereTag = booruTag)
                 }
                 ExtraSourceTab.PIXIV -> prev.copy(pixivQuery = cleanTag)
                 ExtraSourceTab.ZEROCHAN -> prev.copy(zerochanQuery = cleanTag)
@@ -486,34 +641,124 @@ class MangaExtrasViewModel(
     }
 
     fun openSettings() {
-        state.update { it.copy(showSettings = true) }
+        state.update { it.copy(showSettings = true, authTestState = AuthTestUiState()) }
     }
 
     fun closeSettings() {
-        state.update { it.copy(showSettings = false) }
+        state.update { it.copy(showSettings = false, authTestState = AuthTestUiState()) }
+    }
+
+    fun testDanbooruCredentials(context: Context, username: String, apiKey: String) {
+        viewModelScope.launch {
+            state.update {
+                it.copy(
+                    authTestState = it.authTestState.copy(
+                        isTestingDanbooru = true,
+                        danbooruMessage = null,
+                        danbooruValid = null,
+                    ),
+                )
+            }
+            val res = withContext(Dispatchers.IO) {
+                danbooruProvider.verifyCredentials(username, apiKey)
+            }
+            val msg = if (res.valid) {
+                context.stringResource(
+                    MR.strings.krold_extras_danbooru_test_ok,
+                    res.username,
+                    res.levelName,
+                    res.tagLimit,
+                )
+            } else {
+                context.stringResource(MR.strings.krold_extras_danbooru_test_fail)
+            }
+            state.update {
+                it.copy(
+                    authTestState = it.authTestState.copy(
+                        isTestingDanbooru = false,
+                        danbooruValid = res.valid,
+                        danbooruMessage = msg,
+                        detectedDanbooruTagLimit = if (res.valid) res.tagLimit else 2,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun testPixivSession(context: Context, cookie: String) {
+        viewModelScope.launch {
+            state.update {
+                it.copy(
+                    authTestState = it.authTestState.copy(
+                        isTestingPixiv = true,
+                        pixivMessage = null,
+                        pixivValid = null,
+                    ),
+                )
+            }
+            val res = withContext(Dispatchers.IO) {
+                pixivProvider.verifySession(cookie)
+            }
+            val msg = when {
+                res.valid && res.userName.isNotBlank() -> {
+                    context.stringResource(MR.strings.krold_extras_pixiv_test_ok_user, res.userName)
+                }
+                res.valid -> context.stringResource(MR.strings.krold_extras_pixiv_test_ok)
+                else -> context.stringResource(MR.strings.krold_extras_pixiv_test_fail)
+            }
+            state.update {
+                it.copy(
+                    authTestState = it.authTestState.copy(
+                        isTestingPixiv = false,
+                        pixivValid = res.valid,
+                        pixivMessage = msg,
+                    ),
+                )
+            }
+        }
     }
 
     fun saveSettings(newSettings: ExtrasSettings) {
         viewModelScope.launch {
             val prevSettings = state.value.settings
-            store.saveSettings(newSettings)
-            val enabled = newSettings.enabledTabs()
+            val credsChanged = newSettings.danbooruUsername != prevSettings.danbooruUsername ||
+                newSettings.danbooruApiKey != prevSettings.danbooruApiKey
+            val resolvedTagLimit = when {
+                !newSettings.hasDanbooruCredentials -> 2
+                state.value.authTestState.danbooruValid == true -> {
+                    state.value.authTestState.detectedDanbooruTagLimit
+                }
+                credsChanged -> {
+                    withContext(Dispatchers.IO) {
+                        val check = danbooruProvider.verifyCredentials(
+                            newSettings.danbooruUsername,
+                            newSettings.danbooruApiKey,
+                        )
+                        if (check.valid) check.tagLimit else 2
+                    }
+                }
+                else -> newSettings.danbooruTagLimit
+            }
+            val finalSettings = newSettings.copy(danbooruTagLimit = resolvedTagLimit)
+            store.saveSettings(finalSettings)
+            val enabled = finalSettings.enabledTabs()
             val fallbackTab = if (state.value.selectedTab in enabled) {
                 state.value.selectedTab
             } else {
                 enabled.first()
             }
-            val updatedFilters = if (newSettings.defaultRatingFilter != prevSettings.defaultRatingFilter) {
-                state.value.filters.copy(ratingFilter = newSettings.defaultRatingFilter)
+            val updatedFilters = if (finalSettings.defaultRatingFilter != prevSettings.defaultRatingFilter) {
+                state.value.filters.copy(ratingFilter = finalSettings.defaultRatingFilter)
             } else {
                 state.value.filters
             }
             state.update {
                 it.copy(
-                    settings = newSettings,
+                    settings = finalSettings,
                     selectedTab = fallbackTab,
                     filters = updatedFilters,
                     showSettings = false,
+                    authTestState = AuthTestUiState(),
                 )
             }
             loadTabIfNeeded(fallbackTab, force = true)
@@ -549,7 +794,7 @@ class MangaExtrasViewModel(
                         Image.Page(
                             inputStream = { ByteArrayInputStream(bytes) },
                             name = "${mangaTitle}_${resolvedImage.source.name.lowercase()}_${resolvedImage.id}",
-                            location = Location.Pictures.create("Extras"),
+                            location = Location.Pictures.create("Gallery"),
                         ),
                     )
                 }
@@ -883,6 +1128,17 @@ class MangaExtrasViewModel(
     )
 
     @Immutable
+    data class AuthTestUiState(
+        val isTestingDanbooru: Boolean = false,
+        val danbooruValid: Boolean? = null,
+        val danbooruMessage: String? = null,
+        val detectedDanbooruTagLimit: Int = 2,
+        val isTestingPixiv: Boolean = false,
+        val pixivValid: Boolean? = null,
+        val pixivMessage: String? = null,
+    )
+
+    @Immutable
     data class UiState(
         val manga: Manga? = null,
         val mangaMissing: Boolean = false,
@@ -897,12 +1153,20 @@ class MangaExtrasViewModel(
         val resolvingIds: Set<String> = emptySet(),
         val failedResolveIds: Set<String> = emptySet(),
         val isViewerActionBusy: Boolean = false,
+        val selectedIds: Set<String> = emptySet(),
+        val batchDone: Int = 0,
+        val batchTotal: Int = 0,
+        val batchIsSharing: Boolean = false,
         val showFilterSheet: Boolean = false,
         val showManualSearch: Boolean = false,
         val manualSearchState: ManualSearchState = ManualSearchState(),
         val showSettings: Boolean = false,
+        val authTestState: AuthTestUiState = AuthTestUiState(),
     ) {
         val visibleTabs: List<ExtraSourceTab>
             get() = settings.enabledTabs()
+
+        val isSelectionMode: Boolean
+            get() = selectedIds.isNotEmpty()
     }
 }

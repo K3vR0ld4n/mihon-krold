@@ -29,6 +29,41 @@ class DanbooruProvider(
     private val http: ExtrasHttpClient,
 ) {
 
+    data class AuthTestResult(
+        val valid: Boolean,
+        val username: String = "",
+        val levelName: String = "",
+        val tagLimit: Int = 2,
+    )
+
+    suspend fun verifyCredentials(username: String, apiKey: String): AuthTestResult {
+        val u = username.trim()
+        val k = apiKey.trim()
+        if (u.isBlank() || k.isBlank()) return AuthTestResult(valid = false)
+        val headers = mapOf("Authorization" to Credentials.basic(u, k))
+        val body = runCatching { http.getString("https://danbooru.donmai.us/profile.json", headers) }.getOrNull()
+            ?: return AuthTestResult(valid = false)
+        val obj = runCatching { http.json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: return AuthTestResult(valid = false)
+        val id = obj["id"]?.jsonPrimitive?.intOrNull ?: return AuthTestResult(valid = false)
+        if (id <= 0) return AuthTestResult(valid = false)
+        val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { u }
+        val level = obj["level"]?.jsonPrimitive?.intOrNull ?: 20
+        val levelName = obj["level_string"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: when {
+                level >= 31 -> "Platinum"
+                level >= 30 -> "Gold"
+                else -> "Member"
+            }
+        val tagLimit = obj["tag_query_limit"]?.jsonPrimitive?.intOrNull?.coerceAtLeast(2) ?: 2
+        return AuthTestResult(
+            valid = true,
+            username = name,
+            levelName = levelName,
+            tagLimit = tagLimit,
+        )
+    }
+
     suspend fun resolveTag(
         candidates: List<String>,
         overrideTag: String? = null,
@@ -47,7 +82,7 @@ class DanbooruProvider(
                 .addQueryParameter("limit", "3")
                 .build()
                 .toString()
-            val exact = parseTagList(runCatching { http.getString(exactUrl, headers) }.getOrNull())
+            val exact = parseTagList(getWithAuthFallback(exactUrl, headers))
                 .firstOrNull { it.count > 0 }
             if (exact != null) return exact.name to exact.count
 
@@ -57,7 +92,7 @@ class DanbooruProvider(
                 .addQueryParameter("limit", "3")
                 .build()
                 .toString()
-            val aliasBody = runCatching { http.getString(aliasUrl, headers) }.getOrNull()
+            val aliasBody = getWithAuthFallback(aliasUrl, headers)
             val consequent = parseFirstAliasConsequent(aliasBody)
             if (consequent != null) {
                 val cUrl = "https://danbooru.donmai.us/tags.json".toHttpUrl().newBuilder()
@@ -66,7 +101,7 @@ class DanbooruProvider(
                     .addQueryParameter("limit", "1")
                     .build()
                     .toString()
-                val aliased = parseTagList(runCatching { http.getString(cUrl, headers) }.getOrNull())
+                val aliased = parseTagList(getWithAuthFallback(cUrl, headers))
                     .firstOrNull { it.count > 0 }
                 if (aliased != null) return aliased.name to aliased.count
             }
@@ -80,9 +115,51 @@ class DanbooruProvider(
                     .addQueryParameter("limit", "5")
                     .build()
                     .toString()
-                val best = parseTagList(runCatching { http.getString(wildUrl, headers) }.getOrNull())
-                    .firstOrNull { it.count > 0 && TitleCleaner.f1Similarity(cand, it.name) >= 0.60 }
+                val best = parseTagList(getWithAuthFallback(wildUrl, headers))
+                    .firstOrNull {
+                        it.count > 0 && maxOf(
+                            TitleCleaner.f1Similarity(cand, it.name),
+                            TitleCleaner.compactSimilarity(cand, it.name),
+                        ) >= 0.60
+                    }
                 if (best != null) return best.name to best.count
+            }
+        }
+
+        // Second pass: split distinctive tokens with wildcards so romaji variations
+        // (e.g. "7-nin_no_nemuri_hime" / "shichinin_no_nemurihime" -> "shichinin_no_nemuri_hime") match.
+        val triedPatterns = mutableSetOf<String>()
+        for (cand in candidates.take(4)) {
+            for (pattern in TitleCleaner.buildDanbooruTokenWildcards(cand)) {
+                if (triedPatterns.size >= 4 || !triedPatterns.add(pattern)) continue
+                val wildUrl = "https://danbooru.donmai.us/tags.json".toHttpUrl().newBuilder()
+                    .addQueryParameter("search[category]", "3")
+                    .addQueryParameter("search[name_matches]", pattern)
+                    .addQueryParameter("search[order]", "count")
+                    .addQueryParameter("limit", "10")
+                    .build()
+                    .toString()
+                val best = parseTagList(getWithAuthFallback(wildUrl, headers))
+                    .filter { it.count > 0 }
+                    .maxByOrNull { tag ->
+                        candidates.maxOf { ref ->
+                            maxOf(
+                                TitleCleaner.f1Similarity(ref, tag.name),
+                                TitleCleaner.compactSimilarity(ref, tag.name),
+                            )
+                        }
+                    }
+                if (best != null) {
+                    val bestScore = candidates.maxOf { ref ->
+                        maxOf(
+                            TitleCleaner.f1Similarity(ref, best.name),
+                            TitleCleaner.compactSimilarity(ref, best.name),
+                        )
+                    }
+                    if (bestScore >= 0.72) {
+                        return best.name to best.count
+                    }
+                }
             }
         }
         return null
@@ -99,6 +176,7 @@ class DanbooruProvider(
         officialSubtype: DanbooruOfficialSubtype,
         settings: ExtrasSettings,
     ): ExtraPageResult {
+        val tagLimit = settings.effectiveDanbooruTagLimit
         val queryTags = buildDanbooruTags(
             tag = tag,
             contentType = contentType,
@@ -106,10 +184,20 @@ class DanbooruProvider(
             sortOrder = sortOrder,
             staticOnly = staticOnly,
             officialSubtype = officialSubtype,
-            hasCredentials = settings.hasDanbooruCredentials,
+            tagLimit = tagLimit,
+        )
+        // Browser opens without Danbooru cookies, so cap browseUrl at 2 counted tags + free rating metatag.
+        val browseTags = buildDanbooruTags(
+            tag = tag,
+            contentType = contentType,
+            ratingFilter = ratingFilter,
+            sortOrder = sortOrder,
+            staticOnly = staticOnly,
+            officialSubtype = officialSubtype,
+            tagLimit = 2,
         )
 
-        val limit = if (!settings.hasDanbooruCredentials && (ratingFilter != ExtraRatingFilter.ALL || staticOnly)) {
+        val limit = if (tagLimit <= 2 && (staticOnly || sortOrder == ExtraSortOrder.SCORE)) {
             60
         } else {
             30
@@ -122,11 +210,24 @@ class DanbooruProvider(
             .toString()
 
         val browseUrl = "https://danbooru.donmai.us/posts".toHttpUrl().newBuilder()
-            .addQueryParameter("tags", queryTags)
+            .addQueryParameter("tags", browseTags)
             .build()
             .toString()
 
-        val body = runCatching { http.getString(url, authHeaders(settings)) }.getOrNull()
+        val authHdrs = authHeaders(settings)
+        val body = runCatching { http.getString(url, authHdrs) }.getOrNull()
+            ?: if (authHdrs.isNotEmpty()) {
+                // Retry unauthenticated with 2-tag limit if stored credentials failed (e.g. revoked key).
+                val fallbackUrl = "https://danbooru.donmai.us/posts.json".toHttpUrl().newBuilder()
+                    .addQueryParameter("tags", browseTags)
+                    .addQueryParameter("page", page.toString())
+                    .addQueryParameter("limit", limit.toString())
+                    .build()
+                    .toString()
+                runCatching { http.getString(fallbackUrl) }.getOrNull()
+            } else {
+                null
+            }
             ?: return ExtraPageResult(
                 matchedTag = tag,
                 totalPosts = totalTagPosts,
@@ -183,8 +284,18 @@ class DanbooruProvider(
             ratingFilter = ratingFilter,
             sortOrder = sortOrder,
             staticOnly = staticOnly,
-            appliedServerSide = settings.hasDanbooruCredentials,
+            appliedServerSide = tagLimit > 2,
         )
+
+        val emptyNote = when {
+            filtered.isNotEmpty() -> null
+            rawItems.isNotEmpty() -> MR.strings.krold_extras_note_filtered_empty
+            contentType == ExtraContentType.OFFICIAL && (totalTagPosts ?: 0) > 0 -> {
+                MR.strings.krold_extras_note_official_empty
+            }
+            (totalTagPosts ?: 0) > 0 -> MR.strings.krold_extras_note_filtered_empty
+            else -> null
+        }
 
         return ExtraPageResult(
             items = filtered,
@@ -192,6 +303,7 @@ class DanbooruProvider(
             matchedTag = tag,
             totalPosts = totalTagPosts,
             browseUrl = browseUrl,
+            noteRes = emptyNote,
         )
     }
 
@@ -211,10 +323,27 @@ class DanbooruProvider(
             .addQueryParameter("limit", "10")
             .build()
             .toString()
-        val direct = parseTagList(runCatching { http.getString(url, headers) }.getOrNull(), artistMode)
+        val direct = parseTagList(getWithAuthFallback(url, headers), artistMode)
             .filter { it.count > 0 }
 
         if (artistMode || direct.size >= 6) return direct
+
+        val merged = direct.toMutableList()
+        val existingNames = merged.mapTo(mutableSetOf()) { it.name }
+
+        val tokenPattern = TitleCleaner.buildDanbooruTokenWildcards(slug).firstOrNull()
+        if (tokenPattern != null && merged.size < 4) {
+            val tokenUrl = "https://danbooru.donmai.us/tags.json".toHttpUrl().newBuilder()
+                .addQueryParameter("search[category]", category)
+                .addQueryParameter("search[name_matches]", tokenPattern)
+                .addQueryParameter("search[order]", "count")
+                .addQueryParameter("limit", "8")
+                .build()
+                .toString()
+            parseTagList(getWithAuthFallback(tokenUrl, headers), artistMode)
+                .filter { it.count > 0 && existingNames.add(it.name) }
+                .forEach { merged.add(it) }
+        }
 
         val aliasPattern = "*" + slug.replace('_', '*') + "*"
         val aliasUrl = "https://danbooru.donmai.us/tag_aliases.json".toHttpUrl().newBuilder()
@@ -223,9 +352,14 @@ class DanbooruProvider(
             .addQueryParameter("limit", "6")
             .build()
             .toString()
-        val aliasSuggestions = parseAliasSuggestions(runCatching { http.getString(aliasUrl, headers) }.getOrNull())
-        val existingNames = direct.mapTo(mutableSetOf()) { it.name }
-        return direct + aliasSuggestions.filter { it.name !in existingNames }
+        val aliasSuggestions = parseAliasSuggestions(getWithAuthFallback(aliasUrl, headers))
+        aliasSuggestions.filter { existingNames.add(it.name) }.forEach { merged.add(it) }
+        return merged
+    }
+
+    private suspend fun getWithAuthFallback(url: String, headers: Map<String, String>): String? {
+        return runCatching { http.getString(url, headers) }.getOrNull()
+            ?: if (headers.isNotEmpty()) runCatching { http.getString(url) }.getOrNull() else null
     }
 
     private fun authHeaders(settings: ExtrasSettings): Map<String, String> {
@@ -279,10 +413,10 @@ class DanbooruProvider(
             sortOrder: ExtraSortOrder,
             staticOnly: Boolean = false,
             officialSubtype: DanbooruOfficialSubtype = DanbooruOfficialSubtype.ANY,
-            hasCredentials: Boolean = false,
+            tagLimit: Int = 2,
         ): String {
-            val parts = mutableListOf(tag.trim())
-            val maxTags = if (hasCredentials) 6 else 2
+            val countedParts = mutableListOf(tag.trim())
+            val maxTags = tagLimit.coerceAtLeast(2)
 
             val secondTag = when {
                 contentType == ExtraContentType.OFFICIAL && officialSubtype != DanbooruOfficialSubtype.ANY -> {
@@ -297,17 +431,26 @@ class DanbooruProvider(
                 contentType == ExtraContentType.UNOFFICIAL -> "-official_art"
                 else -> null
             }
-            if (secondTag != null && parts.size < maxTags) {
-                parts.add(secondTag)
+            if (secondTag != null && countedParts.size < maxTags) {
+                countedParts.add(secondTag)
             }
 
             if (contentType == ExtraContentType.OFFICIAL &&
                 officialSubtype != DanbooruOfficialSubtype.ANY &&
-                parts.size < maxTags
+                countedParts.size < maxTags
             ) {
-                parts.add("official_art")
+                countedParts.add("official_art")
             }
 
+            if (staticOnly && countedParts.size < maxTags) {
+                countedParts.add("-animated")
+            }
+
+            if (sortOrder == ExtraSortOrder.SCORE && countedParts.size < maxTags) {
+                countedParts.add("order:score")
+            }
+
+            // rating: is a free metatag on Danbooru and does not count toward tag_query_limit.
             val ratingTag = when (ratingFilter) {
                 ExtraRatingFilter.ALL -> null
                 ExtraRatingFilter.SFW -> "rating:g,s"
@@ -316,19 +459,11 @@ class DanbooruProvider(
                 ExtraRatingFilter.NSFW -> "rating:q,e"
                 ExtraRatingFilter.EXPLICIT_ONLY -> "rating:e"
             }
-            if (ratingTag != null && parts.size < maxTags) {
-                parts.add(ratingTag)
+            if (ratingTag != null) {
+                countedParts.add(ratingTag)
             }
 
-            if (staticOnly && parts.size < maxTags) {
-                parts.add("-animated")
-            }
-
-            if (sortOrder == ExtraSortOrder.SCORE && parts.size < maxTags) {
-                parts.add("order:score")
-            }
-
-            return parts.joinToString(" ")
+            return countedParts.joinToString(" ")
         }
 
         fun applyClientFilters(

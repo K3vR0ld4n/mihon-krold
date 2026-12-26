@@ -1,12 +1,15 @@
 package mihon.krold.extras.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,15 +31,18 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryScrollableTabRow
@@ -77,7 +83,6 @@ import dev.icerock.moko.resources.StringResource
 import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
-import eu.kanade.presentation.components.AppBarTitle
 import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -85,12 +90,17 @@ import kotlinx.coroutines.flow.filter
 import mihon.core.navigation.LocalNavigator
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.OpenInNew
+import mihon.icons.materialsymbols.rounded.Check
+import mihon.icons.materialsymbols.rounded.Download
 import mihon.icons.materialsymbols.rounded.Edit
 import mihon.icons.materialsymbols.rounded.FilterList
+import mihon.icons.materialsymbols.rounded.FlipToBack
 import mihon.icons.materialsymbols.rounded.Public
 import mihon.icons.materialsymbols.rounded.Refresh
 import mihon.icons.materialsymbols.rounded.Search
+import mihon.icons.materialsymbols.rounded.SelectAll
 import mihon.icons.materialsymbols.rounded.Settings
+import mihon.icons.materialsymbols.rounded.Share
 import mihon.krold.extras.model.CoverLocaleFilter
 import mihon.krold.extras.model.ExtraContentType
 import mihon.krold.extras.model.ExtraImage
@@ -173,16 +183,44 @@ fun MangaExtrasScreen(mangaId: Long) {
         }
     }
 
+    BackHandler(enabled = state.isSelectionMode) {
+        viewModel.clearSelection()
+    }
+
     Scaffold(
         topBar = { scrollBehavior ->
             AppBar(
-                titleContent = {
-                    AppBarTitle(
-                        title = stringResource(MR.strings.krold_extras_title),
-                        subtitle = state.manga?.title,
+                title = stringResource(MR.strings.krold_extras_title),
+                subtitle = state.manga?.title,
+                navigateUp = navigator::pop,
+                actionModeCounter = state.selectedIds.size,
+                onCancelActionMode = viewModel::clearSelection,
+                actionModeActions = {
+                    AppBarActions(
+                        actions = listOf(
+                            AppBar.Action(
+                                title = stringResource(MR.strings.krold_extras_select_all),
+                                icon = MaterialSymbols.Rounded.SelectAll,
+                                onClick = viewModel::selectAllInActiveTab,
+                            ),
+                            AppBar.Action(
+                                title = stringResource(MR.strings.krold_extras_select_inverse),
+                                icon = MaterialSymbols.Rounded.FlipToBack,
+                                onClick = viewModel::invertSelectionInActiveTab,
+                            ),
+                            AppBar.Action(
+                                title = stringResource(MR.strings.action_share),
+                                icon = MaterialSymbols.Rounded.Share,
+                                onClick = { viewModel.shareSelectedImages(context) },
+                            ),
+                            AppBar.Action(
+                                title = stringResource(MR.strings.action_save),
+                                icon = MaterialSymbols.Rounded.Download,
+                                onClick = { viewModel.saveSelectedImages(context) },
+                            ),
+                        ),
                     )
                 },
-                navigateUp = navigator::pop,
                 actions = {
                     AppBarActions(
                         actions = listOf(
@@ -269,6 +307,40 @@ fun MangaExtrasScreen(mangaId: Long) {
                 }
             }
 
+            if (state.batchTotal > 0) {
+                Surface(
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (state.batchIsSharing) {
+                                    MR.strings.krold_extras_batch_preparing_share
+                                } else {
+                                    MR.strings.krold_extras_batch_downloading
+                                },
+                                state.batchDone,
+                                state.batchTotal,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        LinearProgressIndicator(
+                            progress = {
+                                (state.batchDone.toFloat() / state.batchTotal.coerceAtLeast(1).toFloat())
+                                    .coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
             AnimatedVisibility(
                 visible = showSubHeader || activeTabState.result.items.isEmpty(),
                 enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
@@ -338,11 +410,13 @@ fun MangaExtrasScreen(mangaId: Long) {
                         ExtrasImageGrid(
                             gridState = gridState,
                             items = activeTabState.result.items,
+                            selectedIds = state.selectedIds,
                             imageLoader = viewModel.imageLoader,
                             showRatingBadges = state.settings.showRatingBadges,
                             hasMore = activeTabState.result.hasMore,
                             isLoadingMore = activeTabState.isLoadingMore,
                             onImageClick = viewModel::openViewerAt,
+                            onToggleSelect = viewModel::toggleSelection,
                             onLoadMore = viewModel::loadMore,
                         )
                     }
@@ -378,7 +452,7 @@ fun MangaExtrasScreen(mangaId: Long) {
         ExtrasFilterSheet(
             tab = state.selectedTab,
             filters = state.filters,
-            hasDanbooruCredentials = state.settings.hasDanbooruCredentials,
+            hasDanbooruCredentials = state.settings.effectiveDanbooruTagLimit > 2,
             hasPixivSession = state.settings.hasPixivSession,
             onApply = viewModel::applyFilters,
             onReset = viewModel::resetFilters,
@@ -403,6 +477,9 @@ fun MangaExtrasScreen(mangaId: Long) {
     if (state.showSettings) {
         ExtrasSettingsSheet(
             settings = state.settings,
+            authTestState = state.authTestState,
+            onTestDanbooru = { user, key -> viewModel.testDanbooruCredentials(context, user, key) },
+            onTestPixiv = { cookie -> viewModel.testPixivSession(context, cookie) },
             onSave = viewModel::saveSettings,
             onClearCache = { viewModel.clearCache(context) },
             onDismissRequest = viewModel::closeSettings,
@@ -600,14 +677,17 @@ private fun MatchedTagStrip(
 private fun ExtrasImageGrid(
     gridState: LazyGridState,
     items: List<ExtraImage>,
+    selectedIds: Set<String>,
     imageLoader: ImageLoader,
     showRatingBadges: Boolean,
     hasMore: Boolean,
     isLoadingMore: Boolean,
     onImageClick: (Int) -> Unit,
+    onToggleSelect: (String) -> Unit,
     onLoadMore: () -> Unit,
 ) {
     val context = LocalContext.current
+    val isSelectionMode = selectedIds.isNotEmpty()
 
     LaunchedEffect(gridState, items.size, hasMore, isLoadingMore) {
         if (!hasMore || isLoadingMore) return@LaunchedEffect
@@ -631,10 +711,31 @@ private fun ExtrasImageGrid(
         modifier = Modifier.fillMaxSize(),
     ) {
         itemsIndexed(items = items, key = { _, it -> "${it.source.name}_${it.id}" }) { index, item ->
+            val isSelected = item.id in selectedIds
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onImageClick(index) },
+                    .then(
+                        if (isSelected) {
+                            Modifier.border(
+                                width = 2.5.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = CardDefaults.shape,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .combinedClickable(
+                        onClick = {
+                            if (isSelectionMode) {
+                                onToggleSelect(item.id)
+                            } else {
+                                onImageClick(index)
+                            }
+                        },
+                        onLongClick = { onToggleSelect(item.id) },
+                    ),
             ) {
                 Column {
                     Box(
@@ -655,6 +756,40 @@ private fun ExtrasImageGrid(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                            )
+                        }
+                        if (isSelectionMode) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(6.dp)
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            Color.Black.copy(alpha = 0.45f)
+                                        },
+                                    )
+                                    .border(1.5.dp, Color.White, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = MaterialSymbols.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
                         val ratingLabel = if (showRatingBadges) item.readableRatingLabel() else null
                         if (ratingLabel != null) {
                             val pillColor = when (item.ratingBadgeTone()) {

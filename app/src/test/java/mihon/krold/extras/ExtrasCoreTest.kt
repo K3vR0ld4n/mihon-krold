@@ -74,30 +74,30 @@ class ExtrasCoreTest {
     }
 
     @Test
-    fun `danbooru tag builder respects anonymous 2-tag limit and expands with API key`() {
+    fun `danbooru tag builder respects tag limit and appends free rating metatag`() {
         DanbooruProvider.buildDanbooruTags(
             tag = "bocchi_the_rock!",
             contentType = ExtraContentType.OFFICIAL,
             ratingFilter = ExtraRatingFilter.SFW,
             sortOrder = ExtraSortOrder.SCORE,
-            hasCredentials = false,
-        ) shouldBe "bocchi_the_rock! official_art"
+            tagLimit = 2,
+        ) shouldBe "bocchi_the_rock! official_art rating:g,s"
 
         DanbooruProvider.buildDanbooruTags(
             tag = "bocchi_the_rock!",
             contentType = ExtraContentType.UNOFFICIAL,
             ratingFilter = ExtraRatingFilter.NSFW,
             sortOrder = ExtraSortOrder.RECENT,
-            hasCredentials = false,
-        ) shouldBe "bocchi_the_rock! -official_art"
+            tagLimit = 2,
+        ) shouldBe "bocchi_the_rock! -official_art rating:q,e"
 
         DanbooruProvider.buildDanbooruTags(
             tag = "bocchi_the_rock!",
             contentType = ExtraContentType.OFFICIAL,
             ratingFilter = ExtraRatingFilter.SFW,
             sortOrder = ExtraSortOrder.SCORE,
-            hasCredentials = true,
-        ) shouldBe "bocchi_the_rock! official_art rating:g,s order:score"
+            tagLimit = 6,
+        ) shouldBe "bocchi_the_rock! official_art order:score rating:g,s"
 
         DanbooruProvider.buildDanbooruTags(
             tag = "bocchi_the_rock!",
@@ -106,8 +106,8 @@ class ExtrasCoreTest {
             sortOrder = ExtraSortOrder.RECENT,
             staticOnly = true,
             officialSubtype = DanbooruOfficialSubtype.MANGA_COVER,
-            hasCredentials = false,
-        ) shouldBe "bocchi_the_rock! manga_cover"
+            tagLimit = 2,
+        ) shouldBe "bocchi_the_rock! manga_cover rating:g"
 
         DanbooruProvider.buildDanbooruTags(
             tag = "bocchi_the_rock!",
@@ -116,8 +116,8 @@ class ExtrasCoreTest {
             sortOrder = ExtraSortOrder.SCORE,
             staticOnly = true,
             officialSubtype = DanbooruOfficialSubtype.SCAN,
-            hasCredentials = true,
-        ) shouldBe "bocchi_the_rock! scan official_art rating:s -animated order:score"
+            tagLimit = 6,
+        ) shouldBe "bocchi_the_rock! scan official_art -animated order:score rating:s"
     }
 
     @Test
@@ -195,6 +195,14 @@ class ExtrasCoreTest {
             "転生したらスライムだった件"
         TitleCleaner.formatTagForDisplay("A World Wet with My Fingertips") shouldBe
             "A World Wet with My Fingertips"
+    }
+
+    @Test
+    fun `compactSimilarity and danbooru token wildcards match romaji spacing variants`() {
+        TitleCleaner.compactSimilarity("shichinin_no_nemurihime", "shichinin_no_nemuri_hime") shouldBe 1.0
+        TitleCleaner.f1Similarity("7-nin_no_nemuri_hime", "shichinin_no_nemuri_hime") shouldBeGreaterThan 0.60
+        TitleCleaner.buildDanbooruTokenWildcards("7-nin_no_nemuri_hime") shouldContain "*nemuri*hime*"
+        TitleCleaner.buildDanbooruTokenWildcards("shichinin_no_nemurihime") shouldContain "*shichinin*nemuri*"
     }
 
     @Test

@@ -4,6 +4,7 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -25,6 +26,28 @@ import java.net.URLEncoder
 class PixivProvider(
     private val http: ExtrasHttpClient,
 ) {
+
+    data class SessionTestResult(
+        val valid: Boolean,
+        val userName: String = "",
+    )
+
+    suspend fun verifySession(cookie: String): SessionTestResult {
+        val clean = cookie.trim()
+        if (clean.isBlank()) return SessionTestResult(valid = false)
+        val headers = pixivHeaders(ExtrasSettings(pixivSessionCookie = clean))
+        val body = runCatching {
+            http.getString("https://www.pixiv.net/touch/ajax/user/self/status", headers)
+        }.getOrNull() ?: return SessionTestResult(valid = false)
+        val root = runCatching { http.json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: return SessionTestResult(valid = false)
+        val userStatus = root["body"]?.jsonObject?.get("user_status")?.jsonObject
+            ?: return SessionTestResult(valid = false)
+        val loggedIn = userStatus["is_logged_in"]?.jsonPrimitive?.booleanOrNull == true
+        if (!loggedIn) return SessionTestResult(valid = false)
+        val name = userStatus["user_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        return SessionTestResult(valid = true, userName = name)
+    }
 
     suspend fun fetchPosts(
         candidateTitles: List<String>,

@@ -294,6 +294,7 @@ data class ExtrasSettings(
     val showRatingBadges: Boolean = true,
     val danbooruUsername: String = "",
     val danbooruApiKey: String = "",
+    val danbooruTagLimit: Int = 2,
     val pixivSessionCookie: String = "",
     val defaultContentType: ExtraContentType = ExtraContentType.OFFICIAL,
     val defaultRatingFilter: ExtraRatingFilter = ExtraRatingFilter.SFW,
@@ -301,6 +302,9 @@ data class ExtrasSettings(
 ) {
     val hasDanbooruCredentials: Boolean
         get() = danbooruUsername.isNotBlank() && danbooruApiKey.isNotBlank()
+
+    val effectiveDanbooruTagLimit: Int
+        get() = if (hasDanbooruCredentials) danbooruTagLimit.coerceAtLeast(2) else 2
 
     val hasPixivSession: Boolean
         get() = pixivSessionCookie.isNotBlank()

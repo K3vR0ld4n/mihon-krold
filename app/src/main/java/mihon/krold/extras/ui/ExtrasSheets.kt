@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -24,6 +25,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,6 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.icerock.moko.resources.StringResource
@@ -46,6 +51,8 @@ import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Book
 import mihon.icons.materialsymbols.rounded.Person
 import mihon.icons.materialsymbols.rounded.Search
+import mihon.icons.materialsymbols.roundedfilled.Visibility
+import mihon.icons.materialsymbols.roundedfilled.VisibilityOff
 import mihon.krold.extras.model.CoverLocaleFilter
 import mihon.krold.extras.model.DanbooruOfficialSubtype
 import mihon.krold.extras.model.ExtraContentType
@@ -614,6 +621,16 @@ fun ManualSearchSheet(
 
             if (searchState.tagSuggestions.isNotEmpty() || searchState.mangaDexCandidates.isNotEmpty()) {
                 HorizontalDivider()
+                val headerRes = when {
+                    searchState.mangaDexCandidates.isNotEmpty() -> MR.strings.krold_extras_results_mangadex_header
+                    tab == ExtraSourceTab.DANBOORU -> MR.strings.krold_extras_results_danbooru_header
+                    else -> MR.strings.krold_extras_results_yandere_header
+                }
+                Text(
+                    text = stringResource(headerRes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -648,7 +665,8 @@ fun ManualSearchSheet(
                             if (suggestion.count > 0) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "${suggestion.count}",
+                                    text = "${suggestion.count} " +
+                                        stringResource(MR.strings.krold_extras_unit_posts),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -686,6 +704,12 @@ fun ManualSearchSheet(
                         }
                     }
                 }
+            } else if (!searchState.isSearching && searchState.query.trim().length >= 2) {
+                Text(
+                    text = stringResource(MR.strings.krold_extras_manual_no_suggestions),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -694,6 +718,9 @@ fun ManualSearchSheet(
 @Composable
 fun ExtrasSettingsSheet(
     settings: ExtrasSettings,
+    authTestState: MangaExtrasViewModel.AuthTestUiState,
+    onTestDanbooru: (username: String, apiKey: String) -> Unit,
+    onTestPixiv: (cookie: String) -> Unit,
     onSave: (ExtrasSettings) -> Unit,
     onClearCache: () -> Unit,
     onDismissRequest: () -> Unit,
@@ -707,7 +734,9 @@ fun ExtrasSettingsSheet(
     var defaultRating by remember(settings) { mutableStateOf(settings.defaultRatingFilter) }
     var danbooruUser by remember(settings) { mutableStateOf(settings.danbooruUsername) }
     var danbooruKey by remember(settings) { mutableStateOf(settings.danbooruApiKey) }
+    var hideDanbooruKey by remember { mutableStateOf(true) }
     var pixivCookie by remember(settings) { mutableStateOf(settings.pixivSessionCookie) }
+    var hidePixivCookie by remember { mutableStateOf(true) }
 
     val enabledCount = listOf(
         enableCovers,
@@ -818,8 +847,55 @@ fun ExtrasSettingsSheet(
                 onValueChange = { danbooruKey = it },
                 label = { Text("Danbooru API Key") },
                 singleLine = true,
+                visualTransformation = if (hideDanbooruKey) {
+                    PasswordVisualTransformation()
+                } else {
+                    VisualTransformation.None
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { hideDanbooruKey = !hideDanbooruKey }) {
+                        Icon(
+                            imageVector = if (hideDanbooruKey) {
+                                MaterialSymbols.RoundedFilled.Visibility
+                            } else {
+                                MaterialSymbols.RoundedFilled.VisibilityOff
+                            },
+                            contentDescription = null,
+                        )
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = { onTestDanbooru(danbooruUser, danbooruKey) },
+                    enabled = danbooruUser.isNotBlank() &&
+                        danbooruKey.isNotBlank() &&
+                        !authTestState.isTestingDanbooru,
+                ) {
+                    if (authTestState.isTestingDanbooru) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(stringResource(MR.strings.krold_extras_test_connection))
+                }
+            }
+            if (!authTestState.danbooruMessage.isNullOrBlank()) {
+                Text(
+                    text = authTestState.danbooruMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (authTestState.danbooruValid == true) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                )
+            }
 
             HorizontalDivider()
 
@@ -837,8 +913,53 @@ fun ExtrasSettingsSheet(
                 onValueChange = { pixivCookie = it },
                 label = { Text("Pixiv PHPSESSID") },
                 singleLine = true,
+                visualTransformation = if (hidePixivCookie) {
+                    PasswordVisualTransformation()
+                } else {
+                    VisualTransformation.None
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { hidePixivCookie = !hidePixivCookie }) {
+                        Icon(
+                            imageVector = if (hidePixivCookie) {
+                                MaterialSymbols.RoundedFilled.Visibility
+                            } else {
+                                MaterialSymbols.RoundedFilled.VisibilityOff
+                            },
+                            contentDescription = null,
+                        )
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = { onTestPixiv(pixivCookie) },
+                    enabled = pixivCookie.isNotBlank() && !authTestState.isTestingPixiv,
+                ) {
+                    if (authTestState.isTestingPixiv) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(stringResource(MR.strings.krold_extras_test_connection))
+                }
+            }
+            if (!authTestState.pixivMessage.isNullOrBlank()) {
+                Text(
+                    text = authTestState.pixivMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (authTestState.pixivValid == true) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                )
+            }
 
             Spacer(modifier = Modifier.height(4.dp))
 

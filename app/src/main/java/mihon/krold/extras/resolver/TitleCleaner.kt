@@ -92,6 +92,56 @@ object TitleCleaner {
         return (2.0 * overlap) / (ta.size + tb.size).toDouble()
     }
 
+    /**
+     * Compares two titles ignoring word-boundary differences (e.g. "nemurihime" vs "nemuri_hime").
+     */
+    fun compactSimilarity(a: String?, b: String?): Double {
+        if (a.isNullOrBlank() || b.isNullOrBlank()) return 0.0
+        val ca = NON_ALNUM_REGEX.replace(
+            COMBINING_MARKS_REGEX.replace(Normalizer.normalize(a, Normalizer.Form.NFD), "").lowercase(),
+            "",
+        )
+        val cb = NON_ALNUM_REGEX.replace(
+            COMBINING_MARKS_REGEX.replace(Normalizer.normalize(b, Normalizer.Form.NFD), "").lowercase(),
+            "",
+        )
+        if (ca.length < 6 || cb.length < 6) return 0.0
+        if (ca == cb) return 1.0
+        val bigramsA = ca.windowed(2).groupingBy { it }.eachCount()
+        val bigramsB = cb.windowed(2).groupingBy { it }.eachCount()
+        var intersection = 0
+        for ((k, countA) in bigramsA) {
+            intersection += minOf(countA, bigramsB[k] ?: 0)
+        }
+        val total = (ca.length - 1) + (cb.length - 1)
+        val score = if (total > 0) (2.0 * intersection) / total.toDouble() else 0.0
+        return if (score >= 0.82) score else 0.0
+    }
+
+    fun buildDanbooruTokenWildcards(slug: String): List<String> {
+        val tokens = slug.split('_')
+            .map { it.replace(Regex("[^a-z0-9-]"), "") }
+            .filter { it.length >= 4 && it !in STOP_WORDS }
+        if (tokens.isEmpty()) return emptyList()
+
+        val out = linkedSetOf<String>()
+        if (tokens.size >= 2) {
+            val tailTwo = tokens.takeLast(2)
+            out.add("*${tailTwo[0]}*${tailTwo[1]}*")
+
+            val longestTwo = tokens.sortedByDescending { it.length }.take(2)
+            val orderedLongest = tokens.filter { it in longestTwo }.take(2)
+            if (orderedLongest.size == 2) {
+                val p0 = if (orderedLongest[0].length >= 9) orderedLongest[0].take(6) else orderedLongest[0]
+                val p1 = if (orderedLongest[1].length >= 9) orderedLongest[1].take(6) else orderedLongest[1]
+                out.add("*$p0*$p1*")
+            }
+        } else if (tokens[0].length >= 8) {
+            out.add("*${tokens[0].take(6)}*")
+        }
+        return out.toList()
+    }
+
     fun cleanAuthor(author: String?): String? {
         if (author.isNullOrBlank() || author.equals("N/A", ignoreCase = true)) return null
         val first = author.replace(AUTHOR_NOISE_REGEX, " ")

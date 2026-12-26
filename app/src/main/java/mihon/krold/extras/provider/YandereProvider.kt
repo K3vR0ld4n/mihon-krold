@@ -150,12 +150,19 @@ class YandereProvider(
             }
         }
 
+        val emptyNote = if (items.isEmpty() && (rawItems.isNotEmpty() || (totalTagPosts ?: 0) > 0)) {
+            MR.strings.krold_extras_note_filtered_empty
+        } else {
+            null
+        }
+
         return ExtraPageResult(
             items = items,
             hasMore = arr.size >= limit,
             matchedTag = tag,
             totalPosts = totalTagPosts,
             browseUrl = browseUrl,
+            noteRes = emptyNote,
         )
     }
 

@@ -1110,11 +1110,11 @@
     <string name="donationCampaign.contactPlatform">Discord</string>
     <string name="donationCampaign.dismiss">Dismiss</string>
 
-    <string name="krold_extras_title">Extras</string>
+    <string name="krold_extras_title">Gallery</string>
     <string name="krold_extras_tab_covers">Covers</string>
     <string name="krold_extras_manual_search">Manual search</string>
     <string name="krold_extras_comic_natalie">Search tokuten on Comic Natalie</string>
-    <string name="krold_extras_settings">Extras settings</string>
+    <string name="krold_extras_settings">Gallery settings</string>
     <string name="krold_extras_resolving">Resolving title…</string>
     <string name="krold_extras_loading">Loading images…</string>
     <string name="krold_extras_empty">No results found for this source.</string>
@@ -1136,7 +1136,7 @@
     <string name="krold_extras_apply_all_tabs">Search all tabs</string>
     <string name="krold_extras_enable_zerochan_sub">Verified Official Art (Full-res in viewer &amp; download)</string>
     <string name="krold_extras_danbooru_auth_title">Danbooru API (optional)</string>
-    <string name="krold_extras_danbooru_auth_desc">Optional: unlocks up to 6 tags and server-side NSFW/score filtering.</string>
+    <string name="krold_extras_danbooru_auth_desc">Optional: Member accounts get higher rate limits and access to censored tags (2-tag limit); Gold accounts unlock up to 6 tags. Rating filters work even without an account.</string>
     <string name="krold_extras_clear_cache">Clear cache</string>
     <string name="krold_extras_set_cover">Set as cover</string>
     <string name="krold_extras_set_cover_confirm_title">Update manga cover?</string>
@@ -1163,8 +1163,8 @@
     <string name="krold_extras_section_sort">Sort order</string>
     <string name="krold_extras_sort_oldest">Oldest</string>
     <string name="krold_extras_static_only">Static images only</string>
-    <string name="krold_extras_danbooru_server_active">Danbooru API key active (up to 6 server tags)</string>
-    <string name="krold_extras_danbooru_client_note">Without API key, extra filters run locally on loaded posts</string>
+    <string name="krold_extras_danbooru_server_active">Danbooru Gold/Platinum active (up to 6+ server tags)</string>
+    <string name="krold_extras_danbooru_client_note">Rating filters run on server; static/score filters run locally with 2-tag limit</string>
     <string name="krold_extras_orientation_title">Orientation</string>
     <string name="krold_extras_orient_portrait">Vertical</string>
     <string name="krold_extras_orient_landscape">Horizontal</string>
@@ -1178,8 +1178,8 @@
     <string name="krold_extras_show_rating_badges_sub">Display SFW / Ecchi / NSFW / 18+ label on thumbnails</string>
     <string name="krold_extras_unit_covers">covers</string>
     <string name="krold_extras_unit_posts">posts</string>
-    <string name="krold_extras_cache_cleared">Extras cache cleared</string>
-    <string name="krold_extras_saved_to_pictures">Saved to Pictures / Extras</string>
+    <string name="krold_extras_cache_cleared">Gallery cache cleared</string>
+    <string name="krold_extras_saved_to_pictures">Saved to Pictures / Gallery</string>
     <string name="krold_extras_error_saving">Error saving image</string>
     <string name="krold_extras_error_sharing">Error sharing image</string>
     <string name="krold_extras_add_to_library_first">Add this manga to your library first to set a custom cover</string>
@@ -1192,9 +1192,27 @@
     <string name="krold_extras_note_danbooru_no_tag">No Danbooru tag matched automatically. Use Search to pick a series or artist tag.</string>
     <string name="krold_extras_note_yandere_error">Could not connect to Yande.re.</string>
     <string name="krold_extras_note_yandere_no_tag">No Yande.re tag matched automatically. Use Search to pick a series or artist tag.</string>
-    <string name="krold_extras_note_pixiv_r18_auth">Pixiv requires a PHPSESSID session cookie in Extras Settings to show R-18 results.</string>
+    <string name="krold_extras_note_pixiv_r18_auth">Pixiv requires a PHPSESSID session cookie in Gallery Settings to show R-18 results.</string>
     <string name="krold_extras_note_pixiv_empty">No Pixiv illustrations found automatically. Try manual search with the Japanese title or author.</string>
     <string name="krold_extras_note_zerochan_empty">No verified images found on Zerochan for this title.</string>
     <string name="krold_extras_retry_hd">Retry HD</string>
     <string name="krold_extras_default_rating_title">Default content rating</string>
+    <string name="krold_extras_results_mangadex_header">MangaDex catalog (updates all tabs)</string>
+    <string name="krold_extras_results_danbooru_header">Available Danbooru tags</string>
+    <string name="krold_extras_results_yandere_header">Available Yande.re tags</string>
+    <string name="krold_extras_manual_no_suggestions">No matching tags found. Try other keywords, or switch to Artist / By name.</string>
+    <string name="krold_extras_select_all">Select all</string>
+    <string name="krold_extras_select_inverse">Invert selection</string>
+    <string name="krold_extras_batch_downloading">Downloading %1$d / %2$d…</string>
+    <string name="krold_extras_batch_preparing_share">Preparing %1$d / %2$d to share…</string>
+    <string name="krold_extras_batch_saved">Saved %d images to Pictures / Gallery</string>
+    <string name="krold_extras_batch_saved_partial">Saved %1$d of %2$d images</string>
+    <string name="krold_extras_note_official_empty">This series has posts on Danbooru, but none tagged as Official. Switch the filter to All or Fanart.</string>
+    <string name="krold_extras_note_filtered_empty">This series has images, but your active filters (SFW / orientation / size) hid them. Try relaxing the filters.</string>
+    <string name="krold_extras_test_connection">Test connection</string>
+    <string name="krold_extras_danbooru_test_ok">Connected as %1$s (%2$s · max %3$d tags)</string>
+    <string name="krold_extras_danbooru_test_fail">Invalid credentials. Check your Danbooru username and API key.</string>
+    <string name="krold_extras_pixiv_test_ok">Pixiv session active (R-18 enabled)</string>
+    <string name="krold_extras_pixiv_test_ok_user">Connected to Pixiv as %s (R-18 enabled)</string>
+    <string name="krold_extras_pixiv_test_fail">Invalid or expired Pixiv PHPSESSID cookie.</string>
 </resources>
