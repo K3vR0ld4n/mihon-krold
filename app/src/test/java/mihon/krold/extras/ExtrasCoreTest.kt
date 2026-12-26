@@ -147,9 +147,20 @@ class ExtrasCoreTest {
         val jpg = ExtraImage("1", ExtraSourceTab.DANBOORU, "", "", "https://a/1.jpg", "", null, "#1")
         val mp4 = ExtraImage("2", ExtraSourceTab.DANBOORU, "", "", "https://a/2.mp4", "", null, "#2")
         val webm = ExtraImage("3", ExtraSourceTab.DANBOORU, "", "", "https://a/3.webm", "", null, "#3")
+        val archivedPreview = ExtraImage(
+            "4",
+            ExtraSourceTab.DANBOORU,
+            "",
+            "",
+            "https://a/4_preview.jpg",
+            "",
+            null,
+            "#4",
+            isVideoOrArchive = true,
+        )
 
         val onlyStatic = DanbooruProvider.applyClientFilters(
-            listOf(jpg, mp4, webm),
+            listOf(jpg, mp4, webm, archivedPreview),
             ExtraRatingFilter.ALL,
             ExtraSortOrder.RECENT,
             staticOnly = true,

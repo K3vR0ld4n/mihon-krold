@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +80,8 @@ import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.AppBarTitle
 import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.tachiyomi.util.system.openInBrowser
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import mihon.core.navigation.LocalNavigator
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.OpenInNew
@@ -605,6 +608,20 @@ private fun ExtrasImageGrid(
     onLoadMore: () -> Unit,
 ) {
     val context = LocalContext.current
+
+    LaunchedEffect(gridState, items.size, hasMore, isLoadingMore) {
+        if (!hasMore || isLoadingMore) return@LaunchedEffect
+        snapshotFlow {
+            val layoutInfo = gridState.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 6
+        }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect { onLoadMore() }
+    }
+
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Adaptive(minSize = 140.dp),
@@ -688,21 +705,15 @@ private fun ExtrasImageGrid(
             }
         }
 
-        if (hasMore) {
+        if (isLoadingMore) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 12.dp),
+                        .padding(vertical = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (isLoadingMore) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                    } else {
-                        OutlinedButton(onClick = onLoadMore) {
-                            Text(stringResource(MR.strings.krold_extras_load_more))
-                        }
-                    }
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
                 }
             }
         }

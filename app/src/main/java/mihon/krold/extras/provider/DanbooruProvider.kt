@@ -150,8 +150,10 @@ class DanbooruProvider(
             val thumb = preview ?: large ?: file ?: return@mapNotNull null
             val displayableLarge = large?.takeIf { isDisplayableImageUrl(it) }
             val displayableFile = file?.takeIf { isDisplayableImageUrl(it) }
+            val isVideoOrArchive = (file != null && displayableFile == null) ||
+                (large != null && displayableLarge == null)
             val full = displayableLarge ?: displayableFile ?: preview ?: return@mapNotNull null
-            val original = file ?: large ?: preview ?: return@mapNotNull null
+            val original = displayableFile ?: displayableLarge ?: preview ?: return@mapNotNull null
             val rating = obj["rating"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val width = obj["image_width"]?.jsonPrimitive?.intOrNull ?: 0
             val height = obj["image_height"]?.jsonPrimitive?.intOrNull ?: 0
@@ -172,6 +174,7 @@ class DanbooruProvider(
                 height = height,
                 rating = rating,
                 score = score,
+                isVideoOrArchive = isVideoOrArchive,
             )
         }
 

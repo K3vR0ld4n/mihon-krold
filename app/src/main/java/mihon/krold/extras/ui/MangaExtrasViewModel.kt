@@ -1,6 +1,8 @@
 package mihon.krold.extras.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -19,6 +21,7 @@ import eu.kanade.tachiyomi.data.saver.Image
 import eu.kanade.tachiyomi.data.saver.ImageSaver
 import eu.kanade.tachiyomi.data.saver.Location
 import eu.kanade.tachiyomi.util.editCover
+import eu.kanade.tachiyomi.util.storage.DiskUtil
 import eu.kanade.tachiyomi.util.system.startActivityOrToast
 import eu.kanade.tachiyomi.util.system.toShareIntent
 import kotlinx.coroutines.Dispatchers
@@ -52,12 +55,15 @@ import mihon.krold.extras.resolver.TitleCleaner
 import mihon.krold.extras.resolver.TitleResolver
 import mihon.krold.extras.storage.ExtrasStore
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
 import tachiyomi.source.local.image.LocalCoverManager
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.URLEncoder
 
 @AssistedInject
@@ -191,19 +197,39 @@ class MangaExtrasViewModel(
         if (tabState.isLoading || tabState.isLoadingMore || !tabState.result.hasMore) return
         if (tab == ExtraSourceTab.COVERS) return
 
-        val nextPage = tabState.page + 1
+        val startPage = tabState.page + 1
         updateTabState(tab) { it.copy(isLoadingMore = true) }
 
         viewModelScope.launch {
-            val extra = fetchTabPage(tab, nextPage)
+            var pageToFetch = startPage
+            var collected = emptyList<ExtraImage>()
+            var hasMore = false
+            val existingIds = tabState.result.items.mapTo(mutableSetOf()) { it.id }
+
+            // Client-side rating/orientation filters can drop an entire page; advance up to 3 pages automatically.
+            var attempts = 0
+            while (attempts < 3) {
+                attempts++
+                val extra = fetchTabPage(tab, pageToFetch)
+                hasMore = extra.hasMore
+                val novel = extra.items.filter { it.id !in existingIds }
+                if (novel.isNotEmpty()) {
+                    collected = novel
+                    break
+                }
+                if (!hasMore) break
+                pageToFetch++
+            }
+
             updateTabState(tab) { prev ->
-                val merged = (prev.result.items + extra.items).distinctBy { it.id }
+                val merged = (prev.result.items + collected).distinctBy { it.id }
+                val madeProgress = merged.size > prev.result.items.size
                 prev.copy(
                     isLoadingMore = false,
-                    page = nextPage,
+                    page = pageToFetch,
                     result = prev.result.copy(
                         items = merged,
-                        hasMore = extra.hasMore,
+                        hasMore = hasMore && madeProgress,
                     ),
                 )
             }
@@ -514,8 +540,10 @@ class MangaExtrasViewModel(
             state.update { it.copy(isViewerActionBusy = true) }
             try {
                 val resolvedImage = ensureBestUrls(image)
-                val mangaTitle = state.value.manga?.title.orEmpty().ifBlank { "Manga" }
-                val bytes = withContext(Dispatchers.IO) { httpClient.downloadBytes(resolvedImage.originalUrl) }
+                val mangaTitle = DiskUtil.buildValidFilename(
+                    state.value.manga?.title.orEmpty().ifBlank { "Manga" },
+                ).take(80)
+                val bytes = downloadValidImageBytes(resolvedImage, preferOriginal = true)
                 withContext(Dispatchers.IO) {
                     imageSaver.save(
                         Image.Page(
@@ -546,8 +574,10 @@ class MangaExtrasViewModel(
             state.update { it.copy(isViewerActionBusy = true) }
             try {
                 val resolvedImage = ensureBestUrls(image)
-                val mangaTitle = state.value.manga?.title.orEmpty().ifBlank { "Manga" }
-                val bytes = withContext(Dispatchers.IO) { httpClient.downloadBytes(resolvedImage.fullUrl) }
+                val mangaTitle = DiskUtil.buildValidFilename(
+                    state.value.manga?.title.orEmpty().ifBlank { "Manga" },
+                ).take(80)
+                val bytes = downloadValidImageBytes(resolvedImage, preferOriginal = false)
                 val uri = withContext(Dispatchers.IO) {
                     imageSaver.save(
                         Image.Page(
@@ -587,7 +617,7 @@ class MangaExtrasViewModel(
             state.update { it.copy(isViewerActionBusy = true) }
             try {
                 val resolvedImage = ensureBestUrls(image)
-                val bytes = withContext(Dispatchers.IO) { httpClient.downloadBytes(resolvedImage.fullUrl) }
+                val bytes = downloadValidImageBytes(resolvedImage, preferOriginal = false)
                 withContext(Dispatchers.IO) {
                     manga.editCover(
                         coverManager = coverManager,
@@ -610,6 +640,38 @@ class MangaExtrasViewModel(
                 state.update { it.copy(isViewerActionBusy = false) }
             }
         }
+    }
+
+    private suspend fun downloadValidImageBytes(
+        image: ExtraImage,
+        preferOriginal: Boolean,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val candidates = if (preferOriginal) {
+            listOf(image.originalUrl, image.fullUrl, image.thumbUrl)
+        } else {
+            listOf(image.fullUrl, image.originalUrl, image.thumbUrl)
+        }.filter { it.isNotBlank() }.distinct()
+
+        var lastError: Throwable? = null
+        for (url in candidates) {
+            val bytes = runCatching { httpClient.downloadBytes(url) }
+                .onFailure { lastError = it }
+                .getOrNull() ?: continue
+
+            if (ImageUtil.findImageType { ByteArrayInputStream(bytes) } != null) {
+                return@withContext bytes
+            }
+
+            // Fallback: re-encode unusual bitmap formats (e.g. BMP) to PNG so ImageSaver accepts them.
+            val decoded = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+            if (decoded != null) {
+                val baos = ByteArrayOutputStream()
+                decoded.compress(Bitmap.CompressFormat.PNG, 100, baos)
+                decoded.recycle()
+                return@withContext baos.toByteArray()
+            }
+        }
+        throw lastError ?: IOException("No valid image bytes available")
     }
 
     fun googleImagesSearchUrl(): String {

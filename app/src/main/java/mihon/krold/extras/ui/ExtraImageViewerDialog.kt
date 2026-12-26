@@ -205,13 +205,13 @@ fun ExtraImageViewerDialog(
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
-                key = { idx -> "${items[idx].source.name}_${items[idx].id}" },
+                key = { idx -> items.getOrNull(idx)?.let { "${it.source.name}_${it.id}" } ?: idx },
                 userScrollEnabled = !isCurrentPageZoomed,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(contentPadding),
             ) { pageIndex ->
-                val pageImage = items[pageIndex]
+                val pageImage = items.getOrNull(pageIndex) ?: return@HorizontalPager
                 val itemKey = "${pageImage.source.name}_${pageImage.id}"
                 ZoomableExtraPage(
                     image = pageImage,

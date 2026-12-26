@@ -152,6 +152,7 @@ data class ExtraImage(
     val rating: String = "",
     val score: Int = 0,
     val isThumbOnlyInApp: Boolean = false,
+    val isVideoOrArchive: Boolean = false,
 ) {
     val isSfw: Boolean
         get() = rating.isEmpty() || rating.equals("g", ignoreCase = true) || rating.equals("s", ignoreCase = true)
@@ -174,6 +175,7 @@ data class ExtraImage(
 
     val isStaticImage: Boolean
         get() {
+            if (isVideoOrArchive) return false
             val lower = originalUrl.lowercase()
             return !lower.endsWith(".mp4") && !lower.endsWith(".webm") && !lower.endsWith(".zip")
         }

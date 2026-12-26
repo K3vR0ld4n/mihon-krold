@@ -1119,7 +1119,6 @@
     <string name="krold_extras_loading">Loading images…</string>
     <string name="krold_extras_empty">No results found for this source.</string>
     <string name="krold_extras_open_web">Open in browser</string>
-    <string name="krold_extras_load_more">Load more</string>
     <string name="krold_extras_change_tag">Edit</string>
     <string name="krold_extras_filter_official">Official</string>
     <string name="krold_extras_filter_unofficial">Fanart</string>

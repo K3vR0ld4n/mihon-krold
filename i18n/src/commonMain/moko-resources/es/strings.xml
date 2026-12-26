@@ -886,7 +886,6 @@
     <string name="krold_extras_loading">Cargando imágenes…</string>
     <string name="krold_extras_empty">No se encontraron resultados en esta fuente.</string>
     <string name="krold_extras_open_web">Abrir en navegador</string>
-    <string name="krold_extras_load_more">Cargar más</string>
     <string name="krold_extras_change_tag">Editar</string>
     <string name="krold_extras_filter_official">Oficial</string>
     <string name="krold_extras_filter_unofficial">Fanart</string>
