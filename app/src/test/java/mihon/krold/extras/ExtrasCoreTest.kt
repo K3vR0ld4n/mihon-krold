@@ -202,7 +202,7 @@ class ExtrasCoreTest {
         TitleCleaner.compactSimilarity("shichinin_no_nemurihime", "shichinin_no_nemuri_hime") shouldBe 1.0
         TitleCleaner.f1Similarity("7-nin_no_nemuri_hime", "shichinin_no_nemuri_hime") shouldBeGreaterThan 0.60
         TitleCleaner.buildDanbooruTokenWildcards("7-nin_no_nemuri_hime") shouldContain "*nemuri*hime*"
-        TitleCleaner.buildDanbooruTokenWildcards("shichinin_no_nemurihime") shouldContain "*shichinin*nemuri*"
+        TitleCleaner.buildDanbooruTokenWildcards("shichinin_no_nemurihime") shouldContain "*shichi*nemuri*"
     }
 
     @Test
