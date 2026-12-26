@@ -47,6 +47,7 @@ import mihon.feature.migration.config.MigrationConfigScreen
 import mihon.feature.migration.list.MigrationListScreen
 import mihon.feature.support.SupportUsScreen
 import mihon.feature.upcoming.UpcomingScreen
+import mihon.krold.extras.ui.MangaExtrasScreen
 
 fun EntryProviderScope<NavKey>.appEntries() {
     entry<HomeRoute> {
@@ -64,6 +65,9 @@ fun EntryProviderScope<NavKey>.appEntries() {
 
     entry<MangaNotesRoute> { route ->
         MangaNotesScreen(route.mangaId)
+    }
+    entry<MangaExtrasRoute> { route ->
+        MangaExtrasScreen(route.mangaId)
     }
     entry<MangaRoute> { route ->
         LocalAssistContentManager.current.Provide(route) {

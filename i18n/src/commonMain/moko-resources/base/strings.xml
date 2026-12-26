@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">Mihon</string>
+    <string name="app_name" translatable="false">Mihon Krold</string>
 
     <!-- Generic strings -->
     <string name="on">On</string>
@@ -1109,4 +1109,37 @@
     <string name="donationCampaign.paragraph3">Regardless, Mihon will continue to be maintained by me and the volunteers, and it will stay open source.</string>
     <string name="donationCampaign.contactPlatform">Discord</string>
     <string name="donationCampaign.dismiss">Dismiss</string>
+
+    <string name="krold_extras_title">Extras</string>
+    <string name="krold_extras_tab_covers">Covers</string>
+    <string name="krold_extras_manual_search">Manual search</string>
+    <string name="krold_extras_comic_natalie">Search tokuten on Comic Natalie</string>
+    <string name="krold_extras_settings">Extras settings</string>
+    <string name="krold_extras_resolving">Resolving title…</string>
+    <string name="krold_extras_loading">Loading images…</string>
+    <string name="krold_extras_empty">No results found for this source.</string>
+    <string name="krold_extras_open_web">Open in browser</string>
+    <string name="krold_extras_load_more">Load more</string>
+    <string name="krold_extras_change_tag">Edit</string>
+    <string name="krold_extras_filter_official">Official</string>
+    <string name="krold_extras_filter_unofficial">Fanart</string>
+    <string name="krold_extras_filter_all">All</string>
+    <string name="krold_extras_rating_all">SFW + NSFW</string>
+    <string name="krold_extras_rating_sfw">SFW</string>
+    <string name="krold_extras_rating_nsfw">NSFW</string>
+    <string name="krold_extras_sort_recent">Recent</string>
+    <string name="krold_extras_sort_score">Top</string>
+    <string name="krold_extras_reset_auto">Reset auto</string>
+    <string name="krold_extras_mode_series">Series</string>
+    <string name="krold_extras_mode_artist">Artist</string>
+    <string name="krold_extras_search_hint">Title or tag…</string>
+    <string name="krold_extras_apply_tab_tag">Use on this tab</string>
+    <string name="krold_extras_apply_all_tabs">Search all tabs</string>
+    <string name="krold_extras_enable_zerochan">Enable Zerochan tab</string>
+    <string name="krold_extras_enable_zerochan_sub">Verified Official Art (opens HD in browser)</string>
+    <string name="krold_extras_danbooru_auth_title">Danbooru API (optional)</string>
+    <string name="krold_extras_danbooru_auth_desc">Optional: unlocks up to 6 tags and server-side NSFW/score filtering.</string>
+    <string name="krold_extras_clear_cache">Clear cache</string>
+    <string name="krold_extras_set_cover">Set as cover</string>
+    <string name="krold_extras_zerochan_hd_note">Zerochan preview — tap Open in browser for full resolution</string>
 </resources>

@@ -55,6 +55,7 @@ import mihon.core.navigation.GlobalSearchRoute
 import mihon.core.navigation.HomeRoute
 import mihon.core.navigation.LocalAssistUrl
 import mihon.core.navigation.LocalNavigator
+import mihon.core.navigation.MangaExtrasRoute
 import mihon.core.navigation.MangaNotesRoute
 import mihon.core.navigation.MangaRoute
 import mihon.core.navigation.MigrationConfigRoute
@@ -152,6 +153,9 @@ fun MangaScreen(
                     ),
                 )
             }
+        },
+        onExtrasClicked = {
+            navigator.push(MangaExtrasRoute(mangaId = successState.manga.id))
         },
         onTagSearch = { performGenreSearch(navigator, resultEventBus, it, viewModel.source!!) },
         onFilterButtonClicked = viewModel::showSettingsDialog,

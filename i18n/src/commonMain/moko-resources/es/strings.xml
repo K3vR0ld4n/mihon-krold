@@ -876,4 +876,37 @@
     <string name="ext_malformed_message">Falta información de esta extensión que la aplicación necesita para poder cargarla.</string>
     <string name="ext_confirm_uninstall">Desinstalar esta extensión?</string>
     <string name="ext_not_loaded_details">Por qué no está cargado</string>
+
+    <string name="krold_extras_title">Extras</string>
+    <string name="krold_extras_tab_covers">Portadas</string>
+    <string name="krold_extras_manual_search">Búsqueda manual</string>
+    <string name="krold_extras_comic_natalie">Buscar tokuten en Comic Natalie</string>
+    <string name="krold_extras_settings">Ajustes de Extras</string>
+    <string name="krold_extras_resolving">Buscando título…</string>
+    <string name="krold_extras_loading">Cargando imágenes…</string>
+    <string name="krold_extras_empty">No se encontraron resultados en esta fuente.</string>
+    <string name="krold_extras_open_web">Abrir en navegador</string>
+    <string name="krold_extras_load_more">Cargar más</string>
+    <string name="krold_extras_change_tag">Editar</string>
+    <string name="krold_extras_filter_official">Oficial</string>
+    <string name="krold_extras_filter_unofficial">Fanart</string>
+    <string name="krold_extras_filter_all">Todo</string>
+    <string name="krold_extras_rating_all">SFW + NSFW</string>
+    <string name="krold_extras_rating_sfw">SFW</string>
+    <string name="krold_extras_rating_nsfw">NSFW</string>
+    <string name="krold_extras_sort_recent">Recientes</string>
+    <string name="krold_extras_sort_score">Populares</string>
+    <string name="krold_extras_reset_auto">Restablecer</string>
+    <string name="krold_extras_mode_series">Serie</string>
+    <string name="krold_extras_mode_artist">Artista</string>
+    <string name="krold_extras_search_hint">Título o tag…</string>
+    <string name="krold_extras_apply_tab_tag">Usar en esta pestaña</string>
+    <string name="krold_extras_apply_all_tabs">Buscar en todas</string>
+    <string name="krold_extras_enable_zerochan">Activar pestaña Zerochan</string>
+    <string name="krold_extras_enable_zerochan_sub">Arte oficial verificado (HD en navegador)</string>
+    <string name="krold_extras_danbooru_auth_title">API de Danbooru (opcional)</string>
+    <string name="krold_extras_danbooru_auth_desc">Opcional: desbloquea hasta 6 tags y filtrado NSFW/puntuación en servidor.</string>
+    <string name="krold_extras_clear_cache">Limpiar caché</string>
+    <string name="krold_extras_set_cover">Usar como portada</string>
+    <string name="krold_extras_zerochan_hd_note">Vista previa de Zerochan — abre en navegador para máxima resolución</string>
 </resources>
