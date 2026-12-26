@@ -160,6 +160,7 @@ class ExtrasCoreTest {
     @Test
     fun `hasAdvancedFilters detects per-tab advanced options`() {
         val defaults = ExtrasFilterState()
+        defaults.ratingFilter shouldBe ExtraRatingFilter.SFW
         ExtraSourceTab.entries.forEach { tab ->
             defaults.hasAdvancedFilters(tab) shouldBe false
         }
@@ -169,6 +170,20 @@ class ExtrasCoreTest {
         defaults.copy(orientation = ExtraOrientationFilter.LANDSCAPE)
             .hasAdvancedFilters(ExtraSourceTab.YANDERE) shouldBe true
         defaults.copy(sortOrder = ExtraSortOrder.SCORE).hasAdvancedFilters(ExtraSourceTab.ZEROCHAN) shouldBe true
+    }
+
+    @Test
+    fun `formatTagForDisplay converts booru underscores into readable capitalized title`() {
+        TitleCleaner.formatTagForDisplay("tensei_shitara_slime_datta_ken") shouldBe
+            "Tensei Shitara Slime Datta Ken"
+        TitleCleaner.formatTagForDisplay("bocchi_the_rock!") shouldBe
+            "Bocchi the Rock!"
+        TitleCleaner.formatTagForDisplay("kaguya-sama_wa_kokurasetai") shouldBe
+            "Kaguya-sama wa Kokurasetai"
+        TitleCleaner.formatTagForDisplay("転生したらスライムだった件") shouldBe
+            "転生したらスライムだった件"
+        TitleCleaner.formatTagForDisplay("A World Wet with My Fingertips") shouldBe
+            "A World Wet with My Fingertips"
     }
 
     @Test

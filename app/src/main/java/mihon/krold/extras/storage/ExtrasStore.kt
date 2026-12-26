@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import mihon.krold.extras.model.CachedIdentityEntry
+import mihon.krold.extras.model.ExtraRatingFilter
 import mihon.krold.extras.model.ExtrasSettings
 import mihon.krold.extras.model.MangaExtraOverride
 import mihon.krold.extras.model.ResolvedIdentity
@@ -63,8 +64,9 @@ class ExtrasStore(
     }
 
     suspend fun saveSettings(settings: ExtrasSettings) = mutex.withLock {
-        settingsCache = settings
-        writeAtomic(settingsFile, json.encodeToString(settings))
+        val normalized = settings.copy(sfwDefaultMigrated = true)
+        settingsCache = normalized
+        writeAtomic(settingsFile, json.encodeToString(normalized))
     }
 
     suspend fun getCachedIdentity(mangaId: Long): ResolvedIdentity? = mutex.withLock {
@@ -137,15 +139,24 @@ class ExtrasStore(
     }
 
     private suspend fun readSettingsLocked(): ExtrasSettings {
-        return withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             if (!settingsFile.exists()) {
-                ExtrasSettings()
+                ExtrasSettings(sfwDefaultMigrated = true)
             } else {
                 runCatching {
                     json.decodeFromString<ExtrasSettings>(settingsFile.readText())
-                }.getOrDefault(ExtrasSettings())
+                }.getOrDefault(ExtrasSettings(sfwDefaultMigrated = true))
             }
         }
+        if (!loaded.sfwDefaultMigrated) {
+            val migrated = loaded.copy(
+                defaultRatingFilter = ExtraRatingFilter.SFW,
+                sfwDefaultMigrated = true,
+            )
+            writeAtomic(settingsFile, json.encodeToString(migrated))
+            return migrated
+        }
+        return loaded
     }
 
     private suspend fun writeAtomic(target: File, content: String) {

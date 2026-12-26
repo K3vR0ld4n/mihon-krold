@@ -148,7 +148,9 @@ class DanbooruProvider(
             val large = obj["large_file_url"]?.jsonPrimitive?.contentOrNull
             val file = obj["file_url"]?.jsonPrimitive?.contentOrNull
             val thumb = preview ?: large ?: file ?: return@mapNotNull null
-            val full = large ?: file ?: preview ?: return@mapNotNull null
+            val displayableLarge = large?.takeIf { isDisplayableImageUrl(it) }
+            val displayableFile = file?.takeIf { isDisplayableImageUrl(it) }
+            val full = displayableLarge ?: displayableFile ?: preview ?: return@mapNotNull null
             val original = file ?: large ?: preview ?: return@mapNotNull null
             val rating = obj["rating"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val width = obj["image_width"]?.jsonPrimitive?.intOrNull ?: 0
@@ -262,6 +264,11 @@ class DanbooruProvider(
     }
 
     companion object {
+        private fun isDisplayableImageUrl(url: String): Boolean {
+            val lower = url.lowercase().substringBefore('?')
+            return !lower.endsWith(".mp4") && !lower.endsWith(".webm") && !lower.endsWith(".zip")
+        }
+
         fun buildDanbooruTags(
             tag: String,
             contentType: ExtraContentType,

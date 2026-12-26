@@ -1196,4 +1196,6 @@
     <string name="krold_extras_note_pixiv_r18_auth">Pixiv requires a PHPSESSID session cookie in Extras Settings to show R-18 results.</string>
     <string name="krold_extras_note_pixiv_empty">No Pixiv illustrations found automatically. Try manual search with the Japanese title or author.</string>
     <string name="krold_extras_note_zerochan_empty">No verified images found on Zerochan for this title.</string>
+    <string name="krold_extras_retry_hd">Retry HD</string>
+    <string name="krold_extras_default_rating_title">Default content rating</string>
 </resources>

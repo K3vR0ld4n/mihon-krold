@@ -171,7 +171,12 @@ class MangaExtrasViewModel(
     }
 
     fun resetFilters() {
-        state.update { it.copy(filters = ExtrasFilterState(), showFilterSheet = false) }
+        state.update {
+            it.copy(
+                filters = ExtrasFilterState(ratingFilter = it.settings.defaultRatingFilter),
+                showFilterSheet = false,
+            )
+        }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
@@ -206,33 +211,42 @@ class MangaExtrasViewModel(
     }
 
     fun openViewerAt(index: Int) {
-        state.update { it.copy(viewerIndex = index) }
-        val tab = state.value.selectedTab
-        val item = state.value.tabs[tab]?.result?.items?.getOrNull(index) ?: return
-        resolveFullResForItem(tab, item)
+        state.update { it.copy(viewerInitialIndex = index) }
+        onViewerPageSettled(index)
     }
 
-    fun onViewerPageChanged(index: Int) {
+    fun onViewerPageSettled(index: Int) {
         val cur = state.value
         val tab = cur.selectedTab
         val tabState = cur.tabs[tab] ?: return
         val items = tabState.result.items
         if (index !in items.indices) return
-        state.update { it.copy(viewerIndex = index) }
         resolveFullResForItem(tab, items[index])
-        if (index >= items.lastIndex - 2 && tabState.result.hasMore && !tabState.isLoadingMore) {
+        items.getOrNull(index + 1)?.let { next -> resolveFullResForItem(tab, next) }
+        if (index >= items.lastIndex - 3 && tabState.result.hasMore && !tabState.isLoadingMore) {
             loadMore()
         }
     }
 
-    fun closeViewer() {
-        state.update { it.copy(viewerIndex = null) }
+    fun retryResolveForItem(image: ExtraImage) {
+        val itemKey = "${image.source.name}_${image.id}"
+        state.update { it.copy(failedResolveIds = it.failedResolveIds - itemKey) }
+        resolveFullResForItem(state.value.selectedTab, image, force = true)
     }
 
-    private fun resolveFullResForItem(tab: ExtraSourceTab, image: ExtraImage) {
+    fun closeViewer() {
+        state.update { it.copy(viewerInitialIndex = null) }
+    }
+
+    private fun resolveFullResForItem(tab: ExtraSourceTab, image: ExtraImage, force: Boolean = false) {
         if (image.originalUrl != image.thumbUrl) return
         if (image.source != ExtraSourceTab.PIXIV && image.source != ExtraSourceTab.ZEROCHAN) return
+        val itemKey = "${image.source.name}_${image.id}"
+        val cur = state.value
+        if (itemKey in cur.resolvingIds) return
+        if (!force && itemKey in cur.failedResolveIds) return
 
+        state.update { it.copy(resolvingIds = it.resolvingIds + itemKey) }
         viewModelScope.launch {
             val resolved = withContext(Dispatchers.IO) {
                 when (image.source) {
@@ -240,14 +254,29 @@ class MangaExtrasViewModel(
                     ExtraSourceTab.ZEROCHAN -> zerochanProvider.resolveFullUrls(image.id)
                     else -> null
                 }
-            } ?: return@launch
+            }
 
-            val upgraded = image.copy(fullUrl = resolved.first, originalUrl = resolved.second)
-            updateTabState(tab) { prev ->
-                val updatedItems = prev.result.items.map { existing ->
-                    if (existing.id == image.id && existing.source == image.source) upgraded else existing
+            if (resolved != null) {
+                val upgraded = image.copy(fullUrl = resolved.first, originalUrl = resolved.second)
+                updateTabState(tab) { prev ->
+                    val updatedItems = prev.result.items.map { existing ->
+                        if (existing.id == image.id && existing.source == image.source) upgraded else existing
+                    }
+                    prev.copy(result = prev.result.copy(items = updatedItems))
                 }
-                prev.copy(result = prev.result.copy(items = updatedItems))
+                state.update {
+                    it.copy(
+                        resolvingIds = it.resolvingIds - itemKey,
+                        failedResolveIds = it.failedResolveIds - itemKey,
+                    )
+                }
+            } else {
+                state.update {
+                    it.copy(
+                        resolvingIds = it.resolvingIds - itemKey,
+                        failedResolveIds = it.failedResolveIds + itemKey,
+                    )
+                }
             }
         }
     }
@@ -440,6 +469,7 @@ class MangaExtrasViewModel(
 
     fun saveSettings(newSettings: ExtrasSettings) {
         viewModelScope.launch {
+            val prevSettings = state.value.settings
             store.saveSettings(newSettings)
             val enabled = newSettings.enabledTabs()
             val fallbackTab = if (state.value.selectedTab in enabled) {
@@ -447,10 +477,16 @@ class MangaExtrasViewModel(
             } else {
                 enabled.first()
             }
+            val updatedFilters = if (newSettings.defaultRatingFilter != prevSettings.defaultRatingFilter) {
+                state.value.filters.copy(ratingFilter = newSettings.defaultRatingFilter)
+            } else {
+                state.value.filters
+            }
             state.update {
                 it.copy(
                     settings = newSettings,
                     selectedTab = fallbackTab,
+                    filters = updatedFilters,
                     showSettings = false,
                 )
             }
@@ -795,7 +831,9 @@ class MangaExtrasViewModel(
         val selectedTab: ExtraSourceTab = ExtraSourceTab.COVERS,
         val filters: ExtrasFilterState = ExtrasFilterState(),
         val tabs: Map<ExtraSourceTab, TabState> = emptyMap(),
-        val viewerIndex: Int? = null,
+        val viewerInitialIndex: Int? = null,
+        val resolvingIds: Set<String> = emptySet(),
+        val failedResolveIds: Set<String> = emptySet(),
         val isViewerActionBusy: Boolean = false,
         val showFilterSheet: Boolean = false,
         val showManualSearch: Boolean = false,

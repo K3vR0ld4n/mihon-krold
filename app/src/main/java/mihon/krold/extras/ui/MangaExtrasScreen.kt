@@ -1,5 +1,10 @@
 package mihon.krold.extras.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,8 +23,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -49,9 +56,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import dev.icerock.moko.resources.StringResource
 import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.components.AppBar
@@ -82,6 +95,7 @@ import mihon.krold.extras.model.ExtraRatingFilter
 import mihon.krold.extras.model.ExtraSourceTab
 import mihon.krold.extras.model.ExtrasFilterState
 import mihon.krold.extras.model.RatingBadgeTone
+import mihon.krold.extras.resolver.TitleCleaner
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
@@ -113,6 +127,48 @@ fun MangaExtrasScreen(mangaId: Long) {
     val visibleTabs = state.visibleTabs
     val selectedTabIndex = visibleTabs.indexOf(state.selectedTab).coerceAtLeast(0)
     val activeTabState = state.tabs[state.selectedTab] ?: MangaExtrasViewModel.TabState()
+
+    val hideThresholdPx = with(LocalDensity.current) { 36.dp.toPx() }
+    val showThresholdPx = with(LocalDensity.current) { 20.dp.toPx() }
+    var showSubHeader by remember { mutableStateOf(true) }
+    val gridState = rememberLazyGridState()
+
+    LaunchedEffect(state.selectedTab) {
+        showSubHeader = true
+        gridState.scrollToItem(0)
+    }
+
+    LaunchedEffect(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset) {
+        if (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0) {
+            showSubHeader = true
+        }
+    }
+
+    val subHeaderScrollConnection = remember(hideThresholdPx, showThresholdPx) {
+        var accumulated = 0f
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                val dy = consumed.y
+                if (dy == 0f) return Offset.Zero
+                if ((dy < 0f && accumulated > 0f) || (dy > 0f && accumulated < 0f)) {
+                    accumulated = 0f
+                }
+                accumulated += dy
+                if (accumulated <= -hideThresholdPx) {
+                    showSubHeader = false
+                    accumulated = 0f
+                } else if (accumulated >= showThresholdPx) {
+                    showSubHeader = true
+                    accumulated = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     Scaffold(
         topBar = { scrollBehavior ->
@@ -210,27 +266,40 @@ fun MangaExtrasScreen(mangaId: Long) {
                 }
             }
 
-            ExtrasQuickFilterBar(
-                tab = state.selectedTab,
-                filters = state.filters,
-                onContentType = viewModel::setContentType,
-                onRatingFilter = viewModel::setRatingFilter,
-                onCoverLocale = viewModel::setCoverLocale,
-                onOpenAllFilters = viewModel::openFilterSheet,
-            )
+            AnimatedVisibility(
+                visible = showSubHeader || activeTabState.result.items.isEmpty(),
+                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+            ) {
+                Column {
+                    ExtrasQuickFilterBar(
+                        tab = state.selectedTab,
+                        filters = state.filters,
+                        onContentType = viewModel::setContentType,
+                        onRatingFilter = viewModel::setRatingFilter,
+                        onCoverLocale = viewModel::setCoverLocale,
+                        onOpenAllFilters = viewModel::openFilterSheet,
+                    )
 
-            MatchedTagStrip(
-                tab = state.selectedTab,
-                matchedTag = activeTabState.result.matchedTag,
-                totalPosts = activeTabState.result.totalPosts,
-                browseUrl = activeTabState.result.browseUrl,
-                hasOverride = state.override != null,
-                onEditClick = viewModel::openManualSearch,
-                onOpenWeb = { url -> context.openInBrowser(url) },
-                onRefresh = viewModel::refreshActiveTab,
-            )
+                    MatchedTagStrip(
+                        tab = state.selectedTab,
+                        matchedTag = activeTabState.result.matchedTag,
+                        totalPosts = activeTabState.result.totalPosts,
+                        browseUrl = activeTabState.result.browseUrl,
+                        hasOverride = state.override != null,
+                        onEditClick = viewModel::openManualSearch,
+                        onOpenWeb = { url -> context.openInBrowser(url) },
+                        onRefresh = viewModel::refreshActiveTab,
+                    )
+                }
+            }
 
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .nestedScroll(subHeaderScrollConnection),
+            ) {
                 when {
                     state.isInitializing || activeTabState.isLoading -> {
                         Box(
@@ -264,6 +333,7 @@ fun MangaExtrasScreen(mangaId: Long) {
 
                     else -> {
                         ExtrasImageGrid(
+                            gridState = gridState,
                             items = activeTabState.result.items,
                             imageLoader = viewModel.imageLoader,
                             showRatingBadges = state.settings.showRatingBadges,
@@ -278,18 +348,21 @@ fun MangaExtrasScreen(mangaId: Long) {
         }
     }
 
-    val viewerIndex = state.viewerIndex
+    val viewerInitialIndex = state.viewerInitialIndex
     val activeItems = activeTabState.result.items
-    if (viewerIndex != null && activeItems.isNotEmpty()) {
+    if (viewerInitialIndex != null && activeItems.isNotEmpty()) {
         ExtraImageViewerDialog(
             items = activeItems,
-            initialIndex = viewerIndex.coerceIn(0, activeItems.lastIndex),
+            initialIndex = viewerInitialIndex.coerceIn(0, activeItems.lastIndex),
             mangaTitle = state.manga?.title.orEmpty(),
             imageLoader = viewModel.imageLoader,
+            resolvingIds = state.resolvingIds,
+            failedResolveIds = state.failedResolveIds,
             isBusy = state.isViewerActionBusy,
             canSetAsCover = state.manga?.favorite == true,
             snackbarHostState = viewModel.snackbarHostState,
-            onPageChanged = viewModel::onViewerPageChanged,
+            onPageSettled = viewModel::onViewerPageSettled,
+            onRetryResolve = viewModel::retryResolveForItem,
             onShareClick = { img -> viewModel.shareImage(context, img) },
             onSaveClick = { img -> viewModel.saveImage(context, img) },
             onSetCoverClick = { img -> viewModel.setAsCover(context, img) },
@@ -472,9 +545,10 @@ private fun MatchedTagStrip(
                     MR.strings.krold_extras_unit_posts
                 },
             )
+            val displayTag = matchedTag?.let { TitleCleaner.formatTagForDisplay(it) } ?: "—"
             val tagText = buildString {
                 if (hasOverride) append("[Manual] ")
-                append(matchedTag ?: "—")
+                append(displayTag)
                 if (totalPosts != null && totalPosts > 0) {
                     append(" · $totalPosts $unit")
                 }
@@ -521,6 +595,7 @@ private fun MatchedTagStrip(
 
 @Composable
 private fun ExtrasImageGrid(
+    gridState: LazyGridState,
     items: List<ExtraImage>,
     imageLoader: ImageLoader,
     showRatingBadges: Boolean,
@@ -531,6 +606,7 @@ private fun ExtrasImageGrid(
 ) {
     val context = LocalContext.current
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Adaptive(minSize = 140.dp),
         contentPadding = PaddingValues(12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -551,9 +627,12 @@ private fun ExtrasImageGrid(
                             .background(MaterialTheme.colorScheme.surfaceVariant),
                     ) {
                         AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(item.thumbUrl)
-                                .build(),
+                            model = remember(item.id, item.thumbUrl) {
+                                ImageRequest.Builder(context)
+                                    .data(item.thumbUrl)
+                                    .crossfade(true)
+                                    .build()
+                            },
                             imageLoader = imageLoader,
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,

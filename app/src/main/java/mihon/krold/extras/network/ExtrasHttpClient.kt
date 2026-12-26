@@ -4,7 +4,6 @@ import android.content.Context
 import coil3.ImageLoader
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import coil3.request.crossfade
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
@@ -86,10 +85,9 @@ class ExtrasHttpClient(
             }
             .memoryCache {
                 MemoryCache.Builder()
-                    .maxSizePercent(context, 0.2)
+                    .maxSizePercent(context, 0.25)
                     .build()
             }
-            .crossfade(true)
             .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(6))
             .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(3))
             .build()

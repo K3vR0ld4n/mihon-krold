@@ -86,7 +86,7 @@ enum class RatingBadgeTone {
 @Immutable
 data class ExtrasFilterState(
     val contentType: ExtraContentType = ExtraContentType.OFFICIAL,
-    val ratingFilter: ExtraRatingFilter = ExtraRatingFilter.ALL,
+    val ratingFilter: ExtraRatingFilter = ExtraRatingFilter.SFW,
     val sortOrder: ExtraSortOrder = ExtraSortOrder.RECENT,
     val coverLocale: CoverLocaleFilter = CoverLocaleFilter.ORIGINAL_JA,
     val orientation: ExtraOrientationFilter = ExtraOrientationFilter.ALL,
@@ -294,7 +294,8 @@ data class ExtrasSettings(
     val danbooruApiKey: String = "",
     val pixivSessionCookie: String = "",
     val defaultContentType: ExtraContentType = ExtraContentType.OFFICIAL,
-    val defaultRatingFilter: ExtraRatingFilter = ExtraRatingFilter.ALL,
+    val defaultRatingFilter: ExtraRatingFilter = ExtraRatingFilter.SFW,
+    val sfwDefaultMigrated: Boolean = false,
 ) {
     val hasDanbooruCredentials: Boolean
         get() = danbooruUsername.isNotBlank() && danbooruApiKey.isNotBlank()

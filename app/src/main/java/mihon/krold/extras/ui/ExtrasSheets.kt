@@ -704,6 +704,7 @@ fun ExtrasSettingsSheet(
     var enablePixiv by remember(settings) { mutableStateOf(settings.enablePixiv) }
     var enableZerochan by remember(settings) { mutableStateOf(settings.enableZerochan) }
     var showRatingBadges by remember(settings) { mutableStateOf(settings.showRatingBadges) }
+    var defaultRating by remember(settings) { mutableStateOf(settings.defaultRatingFilter) }
     var danbooruUser by remember(settings) { mutableStateOf(settings.danbooruUsername) }
     var danbooruKey by remember(settings) { mutableStateOf(settings.danbooruApiKey) }
     var pixivCookie by remember(settings) { mutableStateOf(settings.pixivSessionCookie) }
@@ -745,6 +746,16 @@ fun ExtrasSettingsSheet(
                 enabled = true,
                 onCheckedChange = { showRatingBadges = it },
             )
+
+            FilterSectionTitle(stringResource(MR.strings.krold_extras_default_rating_title))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RatingChip(defaultRating, ExtraRatingFilter.SFW, MR.strings.krold_extras_rating_sfw) {
+                    defaultRating = it
+                }
+                RatingChip(defaultRating, ExtraRatingFilter.ALL, MR.strings.krold_extras_rating_all) {
+                    defaultRating = it
+                }
+            }
 
             HorizontalDivider()
 
@@ -851,6 +862,7 @@ fun ExtrasSettingsSheet(
                                 enablePixiv = enablePixiv,
                                 enableZerochan = enableZerochan,
                                 showRatingBadges = showRatingBadges,
+                                defaultRatingFilter = defaultRating,
                                 danbooruUsername = danbooruUser.trim(),
                                 danbooruApiKey = danbooruKey.trim(),
                                 pixivSessionCookie = pixivCookie.trim(),

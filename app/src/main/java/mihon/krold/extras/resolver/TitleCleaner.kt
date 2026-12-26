@@ -111,6 +111,30 @@ object TitleCleaner {
             .trim('_')
     }
 
+    fun formatTagForDisplay(tag: String): String {
+        val trimmed = tag.trim()
+        if (trimmed.isBlank()) return trimmed
+        if (!trimmed.contains('_') || trimmed.contains(' ')) return trimmed
+
+        val words = trimmed.split('_').filter { it.isNotBlank() }
+        if (words.isEmpty()) return trimmed
+
+        return words.mapIndexed { index, raw ->
+            val lower = raw.lowercase()
+            when {
+                index > 0 && lower in DISPLAY_LOWERCASE_WORDS -> lower
+                else -> raw.replaceFirstChar { ch ->
+                    if (ch.isLowerCase()) ch.titlecase() else ch.toString()
+                }
+            }
+        }.joinToString(" ")
+    }
+
+    private val DISPLAY_LOWERCASE_WORDS = setOf(
+        "the", "of", "in", "on", "at", "to", "for", "and", "or", "a", "an", "with", "by",
+        "wa", "no", "ga", "wo", "ni", "de", "e",
+    )
+
     fun buildBooruCandidates(titles: List<String>): List<String> {
         val out = linkedSetOf<String>()
         for (title in titles) {
