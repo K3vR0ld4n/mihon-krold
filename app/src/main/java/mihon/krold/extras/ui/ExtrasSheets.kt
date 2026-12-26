@@ -1,8 +1,10 @@
 package mihon.krold.extras.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -35,23 +40,433 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.icerock.moko.resources.StringResource
 import eu.kanade.presentation.components.AdaptiveSheet
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Book
 import mihon.icons.materialsymbols.rounded.Person
 import mihon.icons.materialsymbols.rounded.Search
+import mihon.krold.extras.model.CoverLocaleFilter
+import mihon.krold.extras.model.DanbooruOfficialSubtype
+import mihon.krold.extras.model.ExtraContentType
+import mihon.krold.extras.model.ExtraOrientationFilter
+import mihon.krold.extras.model.ExtraRatingFilter
+import mihon.krold.extras.model.ExtraSortOrder
 import mihon.krold.extras.model.ExtraSourceTab
+import mihon.krold.extras.model.ExtrasFilterState
 import mihon.krold.extras.model.ExtrasSettings
 import mihon.krold.extras.model.MangaDexSearchCandidate
+import mihon.krold.extras.model.ManualSearchMode
+import mihon.krold.extras.model.PixivSortOrder
+import mihon.krold.extras.model.PixivWorkType
+import mihon.krold.extras.model.ZerochanSizeFilter
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
+
+@Composable
+fun ExtrasFilterSheet(
+    tab: ExtraSourceTab,
+    filters: ExtrasFilterState,
+    hasDanbooruCredentials: Boolean,
+    hasPixivSession: Boolean,
+    onApply: (ExtrasFilterState) -> Unit,
+    onReset: () -> Unit,
+    onDismissRequest: () -> Unit,
+) {
+    var draft by remember(filters) { mutableStateOf(filters) }
+
+    AdaptiveSheet(onDismissRequest = onDismissRequest) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(MR.strings.krold_extras_filters_button),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                TextButton(onClick = onReset) {
+                    Text(stringResource(MR.strings.krold_extras_reset_auto))
+                }
+            }
+
+            when (tab) {
+                ExtraSourceTab.COVERS -> {
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_cover_lang_title))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = draft.coverLocale == CoverLocaleFilter.ORIGINAL_JA,
+                            onClick = { draft = draft.copy(coverLocale = CoverLocaleFilter.ORIGINAL_JA) },
+                            label = { Text(stringResource(MR.strings.krold_extras_cover_jp)) },
+                        )
+                        FilterChip(
+                            selected = draft.coverLocale == CoverLocaleFilter.ALL,
+                            onClick = { draft = draft.copy(coverLocale = CoverLocaleFilter.ALL) },
+                            label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
+                        )
+                        FilterChip(
+                            selected = draft.coverLocale == CoverLocaleFilter.EN,
+                            onClick = { draft = draft.copy(coverLocale = CoverLocaleFilter.EN) },
+                            label = { Text("English (EN)") },
+                        )
+                        FilterChip(
+                            selected = draft.coverLocale == CoverLocaleFilter.ES,
+                            onClick = { draft = draft.copy(coverLocale = CoverLocaleFilter.ES) },
+                            label = { Text("Español (ES)") },
+                        )
+                    }
+                }
+
+                ExtraSourceTab.DANBOORU -> {
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_section_art_type))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = draft.contentType == ExtraContentType.OFFICIAL,
+                            onClick = { draft = draft.copy(contentType = ExtraContentType.OFFICIAL) },
+                            label = { Text(stringResource(MR.strings.krold_extras_filter_official)) },
+                        )
+                        FilterChip(
+                            selected = draft.contentType == ExtraContentType.UNOFFICIAL,
+                            onClick = { draft = draft.copy(contentType = ExtraContentType.UNOFFICIAL) },
+                            label = { Text(stringResource(MR.strings.krold_extras_filter_unofficial)) },
+                        )
+                        FilterChip(
+                            selected = draft.contentType == ExtraContentType.ALL,
+                            onClick = { draft = draft.copy(contentType = ExtraContentType.ALL) },
+                            label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
+                        )
+                    }
+
+                    if (draft.contentType == ExtraContentType.OFFICIAL) {
+                        FilterSectionTitle(stringResource(MR.strings.krold_extras_official_subtype))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = draft.danbooruOfficialSubtype == DanbooruOfficialSubtype.ANY,
+                                onClick = {
+                                    draft = draft.copy(danbooruOfficialSubtype = DanbooruOfficialSubtype.ANY)
+                                },
+                                label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
+                            )
+                            FilterChip(
+                                selected = draft.danbooruOfficialSubtype == DanbooruOfficialSubtype.MANGA_COVER,
+                                onClick = {
+                                    draft = draft.copy(danbooruOfficialSubtype = DanbooruOfficialSubtype.MANGA_COVER)
+                                },
+                                label = { Text(stringResource(MR.strings.krold_extras_subtype_cover)) },
+                            )
+                            FilterChip(
+                                selected = draft.danbooruOfficialSubtype == DanbooruOfficialSubtype.MAGAZINE_COVER,
+                                onClick = {
+                                    draft = draft.copy(danbooruOfficialSubtype = DanbooruOfficialSubtype.MAGAZINE_COVER)
+                                },
+                                label = { Text(stringResource(MR.strings.krold_extras_subtype_magazine)) },
+                            )
+                            FilterChip(
+                                selected = draft.danbooruOfficialSubtype == DanbooruOfficialSubtype.SCAN,
+                                onClick = {
+                                    draft = draft.copy(danbooruOfficialSubtype = DanbooruOfficialSubtype.SCAN)
+                                },
+                                label = { Text("Scans") },
+                            )
+                        }
+                    }
+
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_section_rating))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RatingChip(draft.ratingFilter, ExtraRatingFilter.ALL, MR.strings.krold_extras_rating_all) {
+                            draft = draft.copy(ratingFilter = it)
+                        }
+                        RatingChip(draft.ratingFilter, ExtraRatingFilter.SFW, MR.strings.krold_extras_rating_sfw) {
+                            draft = draft.copy(ratingFilter = it)
+                        }
+                        RatingChip(
+                            draft.ratingFilter,
+                            ExtraRatingFilter.GENERAL_ONLY,
+                            MR.strings.krold_extras_rating_general,
+                        ) { draft = draft.copy(ratingFilter = it) }
+                        RatingChip(
+                            draft.ratingFilter,
+                            ExtraRatingFilter.SENSITIVE_ONLY,
+                            MR.strings.krold_extras_rating_ecchi,
+                        ) { draft = draft.copy(ratingFilter = it) }
+                        RatingChip(draft.ratingFilter, ExtraRatingFilter.NSFW, MR.strings.krold_extras_rating_nsfw) {
+                            draft = draft.copy(ratingFilter = it)
+                        }
+                        RatingChip(
+                            draft.ratingFilter,
+                            ExtraRatingFilter.EXPLICIT_ONLY,
+                            MR.strings.krold_extras_rating_explicit,
+                        ) { draft = draft.copy(ratingFilter = it) }
+                    }
+
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_section_sort))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = draft.sortOrder == ExtraSortOrder.RECENT,
+                            onClick = { draft = draft.copy(sortOrder = ExtraSortOrder.RECENT) },
+                            label = { Text(stringResource(MR.strings.krold_extras_sort_recent)) },
+                        )
+                        FilterChip(
+                            selected = draft.sortOrder == ExtraSortOrder.SCORE,
+                            onClick = { draft = draft.copy(sortOrder = ExtraSortOrder.SCORE) },
+                            label = { Text(stringResource(MR.strings.krold_extras_sort_score)) },
+                        )
+                    }
+
+                    SourceToggleRow(
+                        title = stringResource(MR.strings.krold_extras_static_only),
+                        subtitle = if (hasDanbooruCredentials) {
+                            stringResource(MR.strings.krold_extras_danbooru_server_active)
+                        } else {
+                            stringResource(MR.strings.krold_extras_danbooru_client_note)
+                        },
+                        checked = draft.danbooruStaticOnly,
+                        enabled = true,
+                        onCheckedChange = { draft = draft.copy(danbooruStaticOnly = it) },
+                    )
+                }
+
+                ExtraSourceTab.YANDERE -> {
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_section_rating))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RatingChip(draft.ratingFilter, ExtraRatingFilter.ALL, MR.strings.krold_extras_rating_all) {
+                            draft = draft.copy(ratingFilter = it)
+                        }
+                        RatingChip(draft.ratingFilter, ExtraRatingFilter.SFW, MR.strings.krold_extras_rating_sfw) {
+                            draft = draft.copy(ratingFilter = it)
+                        }
+                        RatingChip(draft.ratingFilter, ExtraRatingFilter.NSFW, MR.strings.krold_extras_rating_nsfw) {
+                            draft = draft.copy(ratingFilter = it)
+                        }
+                        RatingChip(
+                            draft.ratingFilter,
+                            ExtraRatingFilter.EXPLICIT_ONLY,
+                            MR.strings.krold_extras_rating_explicit,
+                        ) { draft = draft.copy(ratingFilter = it) }
+                    }
+
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_section_sort))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = draft.sortOrder == ExtraSortOrder.RECENT,
+                            onClick = { draft = draft.copy(sortOrder = ExtraSortOrder.RECENT) },
+                            label = { Text(stringResource(MR.strings.krold_extras_sort_recent)) },
+                        )
+                        FilterChip(
+                            selected = draft.sortOrder == ExtraSortOrder.SCORE,
+                            onClick = { draft = draft.copy(sortOrder = ExtraSortOrder.SCORE) },
+                            label = { Text(stringResource(MR.strings.krold_extras_sort_score)) },
+                        )
+                    }
+
+                    OrientationFilterRow(draft.orientation) { draft = draft.copy(orientation = it) }
+
+                    SourceToggleRow(
+                        title = stringResource(MR.strings.krold_extras_hd_only),
+                        checked = draft.yandereHdOnly,
+                        enabled = true,
+                        onCheckedChange = { draft = draft.copy(yandereHdOnly = it) },
+                    )
+                }
+
+                ExtraSourceTab.PIXIV -> {
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_section_rating))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RatingChip(draft.ratingFilter, ExtraRatingFilter.ALL, MR.strings.krold_extras_rating_all) {
+                            draft = draft.copy(ratingFilter = it)
+                        }
+                        RatingChip(draft.ratingFilter, ExtraRatingFilter.SFW, MR.strings.krold_extras_rating_sfw) {
+                            draft = draft.copy(ratingFilter = it)
+                        }
+                        RatingChip(draft.ratingFilter, ExtraRatingFilter.NSFW, MR.strings.krold_extras_rating_nsfw) {
+                            draft = draft.copy(ratingFilter = it)
+                        }
+                    }
+                    if (!hasPixivSession) {
+                        Text(
+                            text = stringResource(MR.strings.krold_extras_pixiv_auth_desc),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_pixiv_type_title))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = draft.pixivWorkType == PixivWorkType.ALL,
+                            onClick = { draft = draft.copy(pixivWorkType = PixivWorkType.ALL) },
+                            label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
+                        )
+                        FilterChip(
+                            selected = draft.pixivWorkType == PixivWorkType.ILLUST_ONLY,
+                            onClick = { draft = draft.copy(pixivWorkType = PixivWorkType.ILLUST_ONLY) },
+                            label = { Text(stringResource(MR.strings.krold_extras_pixiv_illust)) },
+                        )
+                        FilterChip(
+                            selected = draft.pixivWorkType == PixivWorkType.MANGA_ONLY,
+                            onClick = { draft = draft.copy(pixivWorkType = PixivWorkType.MANGA_ONLY) },
+                            label = { Text("Manga") },
+                        )
+                    }
+
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_section_sort))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = draft.pixivSortOrder == PixivSortOrder.NEWEST,
+                            onClick = { draft = draft.copy(pixivSortOrder = PixivSortOrder.NEWEST) },
+                            label = { Text(stringResource(MR.strings.krold_extras_sort_recent)) },
+                        )
+                        FilterChip(
+                            selected = draft.pixivSortOrder == PixivSortOrder.OLDEST,
+                            onClick = { draft = draft.copy(pixivSortOrder = PixivSortOrder.OLDEST) },
+                            label = { Text(stringResource(MR.strings.krold_extras_sort_oldest)) },
+                        )
+                    }
+                }
+
+                ExtraSourceTab.ZEROCHAN -> {
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_section_art_type))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = draft.contentType == ExtraContentType.OFFICIAL,
+                            onClick = { draft = draft.copy(contentType = ExtraContentType.OFFICIAL) },
+                            label = { Text(stringResource(MR.strings.krold_extras_filter_official)) },
+                        )
+                        FilterChip(
+                            selected = draft.contentType != ExtraContentType.OFFICIAL,
+                            onClick = { draft = draft.copy(contentType = ExtraContentType.ALL) },
+                            label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
+                        )
+                    }
+
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_section_sort))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = draft.sortOrder == ExtraSortOrder.RECENT,
+                            onClick = { draft = draft.copy(sortOrder = ExtraSortOrder.RECENT) },
+                            label = { Text(stringResource(MR.strings.krold_extras_sort_recent)) },
+                        )
+                        FilterChip(
+                            selected = draft.sortOrder == ExtraSortOrder.SCORE,
+                            onClick = { draft = draft.copy(sortOrder = ExtraSortOrder.SCORE) },
+                            label = { Text(stringResource(MR.strings.krold_extras_sort_score)) },
+                        )
+                    }
+
+                    OrientationFilterRow(draft.orientation) {
+                        draft = draft.copy(orientation = it, zerochanSize = ZerochanSizeFilter.ALL)
+                    }
+
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_size_title))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = draft.zerochanSize == ZerochanSizeFilter.ALL,
+                            onClick = { draft = draft.copy(zerochanSize = ZerochanSizeFilter.ALL) },
+                            label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
+                        )
+                        FilterChip(
+                            selected = draft.zerochanSize == ZerochanSizeFilter.LARGE,
+                            onClick = {
+                                draft = draft.copy(
+                                    zerochanSize = ZerochanSizeFilter.LARGE,
+                                    orientation = ExtraOrientationFilter.ALL,
+                                )
+                            },
+                            label = { Text("HD (Large)") },
+                        )
+                        FilterChip(
+                            selected = draft.zerochanSize == ZerochanSizeFilter.HUGE,
+                            onClick = {
+                                draft = draft.copy(
+                                    zerochanSize = ZerochanSizeFilter.HUGE,
+                                    orientation = ExtraOrientationFilter.ALL,
+                                )
+                            },
+                            label = { Text("Ultra HD (Huge)") },
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Button(
+                onClick = { onApply(draft) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(MR.strings.krold_extras_apply_filters))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterSectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun RatingChip(
+    current: ExtraRatingFilter,
+    target: ExtraRatingFilter,
+    labelRes: StringResource,
+    onSelect: (ExtraRatingFilter) -> Unit,
+) {
+    FilterChip(
+        selected = current == target,
+        onClick = { onSelect(target) },
+        label = { Text(stringResource(labelRes)) },
+    )
+}
+
+@Composable
+private fun OrientationFilterRow(
+    selected: ExtraOrientationFilter,
+    onSelect: (ExtraOrientationFilter) -> Unit,
+) {
+    FilterSectionTitle(stringResource(MR.strings.krold_extras_orientation_title))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = selected == ExtraOrientationFilter.ALL,
+            onClick = { onSelect(ExtraOrientationFilter.ALL) },
+            label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
+        )
+        FilterChip(
+            selected = selected == ExtraOrientationFilter.PORTRAIT,
+            onClick = { onSelect(ExtraOrientationFilter.PORTRAIT) },
+            label = { Text(stringResource(MR.strings.krold_extras_orient_portrait)) },
+        )
+        FilterChip(
+            selected = selected == ExtraOrientationFilter.LANDSCAPE,
+            onClick = { onSelect(ExtraOrientationFilter.LANDSCAPE) },
+            label = { Text(stringResource(MR.strings.krold_extras_orient_landscape)) },
+        )
+        FilterChip(
+            selected = selected == ExtraOrientationFilter.SQUARE,
+            onClick = { onSelect(ExtraOrientationFilter.SQUARE) },
+            label = { Text(stringResource(MR.strings.krold_extras_orient_square)) },
+        )
+    }
+}
 
 @Composable
 fun ManualSearchSheet(
     tab: ExtraSourceTab,
     searchState: MangaExtrasViewModel.ManualSearchState,
     hasOverride: Boolean,
-    onQueryChange: (query: String, artistMode: Boolean) -> Unit,
+    onQueryChange: (query: String, mode: ManualSearchMode) -> Unit,
     onSelectTag: (String) -> Unit,
     onSelectMangaDex: (MangaDexSearchCandidate) -> Unit,
     onApplyGlobalQuery: (String) -> Unit,
@@ -83,11 +498,55 @@ fun ManualSearchSheet(
                 }
             }
 
-            if (tab == ExtraSourceTab.DANBOORU || tab == ExtraSourceTab.YANDERE) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (searchState.alternativeTitles.isNotEmpty()) {
+                Text(
+                    text = stringResource(MR.strings.krold_extras_alt_titles_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    searchState.alternativeTitles.forEach { alt ->
+                        AssistChip(
+                            onClick = { onQueryChange(alt, searchState.mode) },
+                            label = {
+                                Text(
+                                    text = alt,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = searchState.mode == ManualSearchMode.MANGA_NAME,
+                    onClick = { onQueryChange(searchState.query, ManualSearchMode.MANGA_NAME) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = MaterialSymbols.Rounded.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    label = { Text(stringResource(MR.strings.krold_extras_mode_name)) },
+                )
+                if (tab == ExtraSourceTab.DANBOORU || tab == ExtraSourceTab.YANDERE) {
                     FilterChip(
-                        selected = !searchState.artistMode,
-                        onClick = { onQueryChange(searchState.query, false) },
+                        selected = searchState.mode == ManualSearchMode.SERIES_TAG,
+                        onClick = { onQueryChange(searchState.query, ManualSearchMode.SERIES_TAG) },
                         leadingIcon = {
                             Icon(
                                 imageVector = MaterialSymbols.Rounded.Book,
@@ -98,8 +557,8 @@ fun ManualSearchSheet(
                         label = { Text(stringResource(MR.strings.krold_extras_mode_series)) },
                     )
                     FilterChip(
-                        selected = searchState.artistMode,
-                        onClick = { onQueryChange(searchState.query, true) },
+                        selected = searchState.mode == ManualSearchMode.ARTIST_TAG,
+                        onClick = { onQueryChange(searchState.query, ManualSearchMode.ARTIST_TAG) },
                         leadingIcon = {
                             Icon(
                                 imageVector = MaterialSymbols.Rounded.Person,
@@ -114,7 +573,7 @@ fun ManualSearchSheet(
 
             OutlinedTextField(
                 value = searchState.query,
-                onValueChange = { onQueryChange(it, searchState.artistMode) },
+                onValueChange = { onQueryChange(it, searchState.mode) },
                 label = { Text(stringResource(MR.strings.krold_extras_search_hint)) },
                 singleLine = true,
                 leadingIcon = {
@@ -158,7 +617,7 @@ fun ManualSearchSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 260.dp),
+                        .heightIn(max = 240.dp),
                 ) {
                     items(searchState.tagSuggestions, key = { it.name }) { suggestion ->
                         Row(
@@ -169,19 +628,31 @@ fun ManualSearchSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = suggestion.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "${suggestion.count}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = suggestion.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (!suggestion.aliasHint.isNullOrBlank()) {
+                                    Text(
+                                        text = "← ${suggestion.aliasHint}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (suggestion.count > 0) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "${suggestion.count}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
 
@@ -227,46 +698,91 @@ fun ExtrasSettingsSheet(
     onClearCache: () -> Unit,
     onDismissRequest: () -> Unit,
 ) {
+    var enableCovers by remember(settings) { mutableStateOf(settings.enableCovers) }
+    var enableDanbooru by remember(settings) { mutableStateOf(settings.enableDanbooru) }
+    var enableYandere by remember(settings) { mutableStateOf(settings.enableYandere) }
+    var enablePixiv by remember(settings) { mutableStateOf(settings.enablePixiv) }
     var enableZerochan by remember(settings) { mutableStateOf(settings.enableZerochan) }
+    var showRatingBadges by remember(settings) { mutableStateOf(settings.showRatingBadges) }
     var danbooruUser by remember(settings) { mutableStateOf(settings.danbooruUsername) }
     var danbooruKey by remember(settings) { mutableStateOf(settings.danbooruApiKey) }
+    var pixivCookie by remember(settings) { mutableStateOf(settings.pixivSessionCookie) }
+
+    val enabledCount = listOf(
+        enableCovers,
+        enableDanbooru,
+        enableYandere,
+        enablePixiv,
+        enableZerochan,
+    ).count { it }
 
     AdaptiveSheet(onDismissRequest = onDismissRequest) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp)
                 .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = stringResource(MR.strings.krold_extras_settings),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
+            Text(
+                text = stringResource(MR.strings.krold_extras_settings_global_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(MR.strings.krold_extras_enable_zerochan),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = stringResource(MR.strings.krold_extras_enable_zerochan_sub),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Switch(
-                    checked = enableZerochan,
-                    onCheckedChange = { enableZerochan = it },
-                )
-            }
+            HorizontalDivider()
+
+            SourceToggleRow(
+                title = stringResource(MR.strings.krold_extras_show_rating_badges),
+                subtitle = stringResource(MR.strings.krold_extras_show_rating_badges_sub),
+                checked = showRatingBadges,
+                enabled = true,
+                onCheckedChange = { showRatingBadges = it },
+            )
+
+            HorizontalDivider()
+
+            Text(
+                text = stringResource(MR.strings.krold_extras_visible_tabs_title),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            SourceToggleRow(
+                title = stringResource(MR.strings.krold_extras_tab_covers) + " (MangaDex)",
+                checked = enableCovers,
+                enabled = !enableCovers || enabledCount > 1,
+                onCheckedChange = { enableCovers = it },
+            )
+            SourceToggleRow(
+                title = "Danbooru",
+                checked = enableDanbooru,
+                enabled = !enableDanbooru || enabledCount > 1,
+                onCheckedChange = { enableDanbooru = it },
+            )
+            SourceToggleRow(
+                title = "Yande.re",
+                checked = enableYandere,
+                enabled = !enableYandere || enabledCount > 1,
+                onCheckedChange = { enableYandere = it },
+            )
+            SourceToggleRow(
+                title = "Pixiv",
+                checked = enablePixiv,
+                enabled = !enablePixiv || enabledCount > 1,
+                onCheckedChange = { enablePixiv = it },
+            )
+            SourceToggleRow(
+                title = "Zerochan",
+                subtitle = stringResource(MR.strings.krold_extras_enable_zerochan_sub),
+                checked = enableZerochan,
+                enabled = !enableZerochan || enabledCount > 1,
+                onCheckedChange = { enableZerochan = it },
+            )
 
             HorizontalDivider()
 
@@ -294,6 +810,25 @@ fun ExtrasSettingsSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            HorizontalDivider()
+
+            Text(
+                text = stringResource(MR.strings.krold_extras_pixiv_auth_title),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Text(
+                text = stringResource(MR.strings.krold_extras_pixiv_auth_desc),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = pixivCookie,
+                onValueChange = { pixivCookie = it },
+                label = { Text("Pixiv PHPSESSID") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
             Spacer(modifier = Modifier.height(4.dp))
 
             Row(
@@ -310,9 +845,15 @@ fun ExtrasSettingsSheet(
                     onClick = {
                         onSave(
                             settings.copy(
+                                enableCovers = enableCovers,
+                                enableDanbooru = enableDanbooru,
+                                enableYandere = enableYandere,
+                                enablePixiv = enablePixiv,
                                 enableZerochan = enableZerochan,
+                                showRatingBadges = showRatingBadges,
                                 danbooruUsername = danbooruUser.trim(),
                                 danbooruApiKey = danbooruKey.trim(),
+                                pixivSessionCookie = pixivCookie.trim(),
                             ),
                         )
                     },
@@ -322,5 +863,37 @@ fun ExtrasSettingsSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SourceToggleRow(
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.bodyMedium)
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+        )
     }
 }

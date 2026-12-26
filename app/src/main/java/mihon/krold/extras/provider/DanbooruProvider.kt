@@ -8,6 +8,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mihon.krold.extras.model.DanbooruOfficialSubtype
 import mihon.krold.extras.model.ExtraContentType
 import mihon.krold.extras.model.ExtraImage
 import mihon.krold.extras.model.ExtraPageResult
@@ -20,6 +21,7 @@ import mihon.krold.extras.network.ExtrasHttpClient
 import mihon.krold.extras.resolver.TitleCleaner
 import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import tachiyomi.i18n.MR
 
 @Inject
 @SingleIn(AppScope::class)
@@ -93,6 +95,8 @@ class DanbooruProvider(
         contentType: ExtraContentType,
         ratingFilter: ExtraRatingFilter,
         sortOrder: ExtraSortOrder,
+        staticOnly: Boolean,
+        officialSubtype: DanbooruOfficialSubtype,
         settings: ExtrasSettings,
     ): ExtraPageResult {
         val queryTags = buildDanbooruTags(
@@ -100,10 +104,16 @@ class DanbooruProvider(
             contentType = contentType,
             ratingFilter = ratingFilter,
             sortOrder = sortOrder,
+            staticOnly = staticOnly,
+            officialSubtype = officialSubtype,
             hasCredentials = settings.hasDanbooruCredentials,
         )
 
-        val limit = if (!settings.hasDanbooruCredentials && ratingFilter != ExtraRatingFilter.ALL) 60 else 30
+        val limit = if (!settings.hasDanbooruCredentials && (ratingFilter != ExtraRatingFilter.ALL || staticOnly)) {
+            60
+        } else {
+            30
+        }
         val url = "https://danbooru.donmai.us/posts.json".toHttpUrl().newBuilder()
             .addQueryParameter("tags", queryTags)
             .addQueryParameter("page", page.toString())
@@ -121,7 +131,7 @@ class DanbooruProvider(
                 matchedTag = tag,
                 totalPosts = totalTagPosts,
                 browseUrl = browseUrl,
-                note = "Could not connect to Danbooru.",
+                noteRes = MR.strings.krold_extras_note_danbooru_error,
             )
 
         val array = runCatching { http.json.parseToJsonElement(body) as? JsonArray }.getOrNull()
@@ -167,6 +177,7 @@ class DanbooruProvider(
             items = rawItems,
             ratingFilter = ratingFilter,
             sortOrder = sortOrder,
+            staticOnly = staticOnly,
             appliedServerSide = settings.hasDanbooruCredentials,
         )
 
@@ -186,16 +197,30 @@ class DanbooruProvider(
     ): List<TagSuggestion> {
         val slug = TitleCleaner.toBooruSlug(query)
         if (slug.length < 2) return emptyList()
+        val headers = authHeaders(settings)
         val category = if (artistMode) "1" else "3"
         val url = "https://danbooru.donmai.us/tags.json".toHttpUrl().newBuilder()
             .addQueryParameter("search[category]", category)
             .addQueryParameter("search[name_matches]", "*$slug*")
             .addQueryParameter("search[order]", "count")
-            .addQueryParameter("limit", "12")
+            .addQueryParameter("limit", "10")
             .build()
             .toString()
-        return parseTagList(runCatching { http.getString(url, authHeaders(settings)) }.getOrNull(), artistMode)
+        val direct = parseTagList(runCatching { http.getString(url, headers) }.getOrNull(), artistMode)
             .filter { it.count > 0 }
+
+        if (artistMode || direct.size >= 6) return direct
+
+        val aliasPattern = "*" + slug.replace('_', '*') + "*"
+        val aliasUrl = "https://danbooru.donmai.us/tag_aliases.json".toHttpUrl().newBuilder()
+            .addQueryParameter("search[antecedent_name_matches]", aliasPattern)
+            .addQueryParameter("search[status]", "active")
+            .addQueryParameter("limit", "6")
+            .build()
+            .toString()
+        val aliasSuggestions = parseAliasSuggestions(runCatching { http.getString(aliasUrl, headers) }.getOrNull())
+        val existingNames = direct.mapTo(mutableSetOf()) { it.name }
+        return direct + aliasSuggestions.filter { it.name !in existingNames }
     }
 
     private fun authHeaders(settings: ExtrasSettings): Map<String, String> {
@@ -225,39 +250,74 @@ class DanbooruProvider(
         return arr.firstOrNull()?.jsonObject?.get("consequent_name")?.jsonPrimitive?.contentOrNull
     }
 
+    private fun parseAliasSuggestions(body: String?): List<TagSuggestion> {
+        if (body.isNullOrBlank()) return emptyList()
+        val arr = runCatching { http.json.parseToJsonElement(body) as? JsonArray }.getOrNull() ?: return emptyList()
+        return arr.mapNotNull { elem ->
+            val obj = elem.jsonObject
+            val consequent = obj["consequent_name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val antecedent = obj["antecedent_name"]?.jsonPrimitive?.contentOrNull
+            TagSuggestion(name = consequent, count = 0, isArtist = false, aliasHint = antecedent)
+        }.distinctBy { it.name }
+    }
+
     companion object {
         fun buildDanbooruTags(
             tag: String,
             contentType: ExtraContentType,
             ratingFilter: ExtraRatingFilter,
             sortOrder: ExtraSortOrder,
-            hasCredentials: Boolean,
+            staticOnly: Boolean = false,
+            officialSubtype: DanbooruOfficialSubtype = DanbooruOfficialSubtype.ANY,
+            hasCredentials: Boolean = false,
         ): String {
             val parts = mutableListOf(tag.trim())
-            when (contentType) {
-                ExtraContentType.OFFICIAL -> parts.add("official_art")
-                ExtraContentType.UNOFFICIAL -> parts.add("-official_art")
-                ExtraContentType.ALL -> Unit
+            val maxTags = if (hasCredentials) 6 else 2
+
+            val secondTag = when {
+                contentType == ExtraContentType.OFFICIAL && officialSubtype != DanbooruOfficialSubtype.ANY -> {
+                    when (officialSubtype) {
+                        DanbooruOfficialSubtype.MANGA_COVER -> "manga_cover"
+                        DanbooruOfficialSubtype.MAGAZINE_COVER -> "magazine_cover"
+                        DanbooruOfficialSubtype.SCAN -> "scan"
+                        DanbooruOfficialSubtype.ANY -> "official_art"
+                    }
+                }
+                contentType == ExtraContentType.OFFICIAL -> "official_art"
+                contentType == ExtraContentType.UNOFFICIAL -> "-official_art"
+                else -> null
+            }
+            if (secondTag != null && parts.size < maxTags) {
+                parts.add(secondTag)
             }
 
-            // Anonymous Danbooru requests allow at most 2 tags; with an API key we can push
-            // rating and score ordering to the server (up to 6 tags).
-            if (hasCredentials) {
-                when (ratingFilter) {
-                    ExtraRatingFilter.SFW -> parts.add("rating:g,s")
-                    ExtraRatingFilter.NSFW -> parts.add("rating:q,e")
-                    ExtraRatingFilter.ALL -> Unit
-                }
-                if (sortOrder == ExtraSortOrder.SCORE) {
-                    parts.add("order:score")
-                }
-            } else if (contentType == ExtraContentType.ALL) {
-                when (ratingFilter) {
-                    ExtraRatingFilter.SFW -> parts.add("rating:g,s")
-                    ExtraRatingFilter.NSFW -> parts.add("rating:q,e")
-                    ExtraRatingFilter.ALL -> if (sortOrder == ExtraSortOrder.SCORE) parts.add("order:score")
-                }
+            if (contentType == ExtraContentType.OFFICIAL &&
+                officialSubtype != DanbooruOfficialSubtype.ANY &&
+                parts.size < maxTags
+            ) {
+                parts.add("official_art")
             }
+
+            val ratingTag = when (ratingFilter) {
+                ExtraRatingFilter.ALL -> null
+                ExtraRatingFilter.SFW -> "rating:g,s"
+                ExtraRatingFilter.GENERAL_ONLY -> "rating:g"
+                ExtraRatingFilter.SENSITIVE_ONLY -> "rating:s"
+                ExtraRatingFilter.NSFW -> "rating:q,e"
+                ExtraRatingFilter.EXPLICIT_ONLY -> "rating:e"
+            }
+            if (ratingTag != null && parts.size < maxTags) {
+                parts.add(ratingTag)
+            }
+
+            if (staticOnly && parts.size < maxTags) {
+                parts.add("-animated")
+            }
+
+            if (sortOrder == ExtraSortOrder.SCORE && parts.size < maxTags) {
+                parts.add("order:score")
+            }
+
             return parts.joinToString(" ")
         }
 
@@ -265,17 +325,17 @@ class DanbooruProvider(
             items: List<ExtraImage>,
             ratingFilter: ExtraRatingFilter,
             sortOrder: ExtraSortOrder,
-            appliedServerSide: Boolean,
+            staticOnly: Boolean = false,
+            appliedServerSide: Boolean = false,
         ): List<ExtraImage> {
-            val byRating = when (ratingFilter) {
-                ExtraRatingFilter.ALL -> items
-                ExtraRatingFilter.SFW -> items.filter { it.isSfw }
-                ExtraRatingFilter.NSFW -> items.filter { it.isNsfw }
+            var list = items.filter { it.matchesRating(ratingFilter) }
+            if (staticOnly) {
+                list = list.filter { it.isStaticImage }
             }
             return if (!appliedServerSide && sortOrder == ExtraSortOrder.SCORE) {
-                byRating.sortedByDescending { it.score }
+                list.sortedByDescending { it.score }
             } else {
-                byRating
+                list
             }
         }
     }

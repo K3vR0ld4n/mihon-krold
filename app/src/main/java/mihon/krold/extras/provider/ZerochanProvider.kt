@@ -10,10 +10,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import mihon.krold.extras.model.ExtraContentType
 import mihon.krold.extras.model.ExtraImage
+import mihon.krold.extras.model.ExtraOrientationFilter
 import mihon.krold.extras.model.ExtraPageResult
+import mihon.krold.extras.model.ExtraSortOrder
 import mihon.krold.extras.model.ExtraSourceTab
+import mihon.krold.extras.model.ZerochanSizeFilter
 import mihon.krold.extras.network.ExtrasHttpClient
 import mihon.krold.extras.resolver.TitleCleaner
+import tachiyomi.i18n.MR
 import java.net.URLEncoder
 
 @Inject
@@ -27,6 +31,9 @@ class ZerochanProvider(
         overrideQuery: String? = null,
         page: Int,
         contentType: ExtraContentType,
+        sortOrder: ExtraSortOrder = ExtraSortOrder.RECENT,
+        orientation: ExtraOrientationFilter = ExtraOrientationFilter.ALL,
+        sizeFilter: ZerochanSizeFilter = ZerochanSizeFilter.ALL,
     ): ExtraPageResult {
         val queries = buildList {
             if (!overrideQuery.isNullOrBlank()) add(overrideQuery.trim())
@@ -35,6 +42,16 @@ class ZerochanProvider(
                 .take(3)
                 .forEach { add(it) }
         }.distinct()
+
+        val sortParam = if (sortOrder == ExtraSortOrder.SCORE) "fav" else "id"
+        val dimParam = when {
+            orientation == ExtraOrientationFilter.PORTRAIT -> "portrait"
+            orientation == ExtraOrientationFilter.LANDSCAPE -> "landscape"
+            orientation == ExtraOrientationFilter.SQUARE -> "square"
+            sizeFilter == ZerochanSizeFilter.LARGE -> "large"
+            sizeFilter == ZerochanSizeFilter.HUGE -> "huge"
+            else -> null
+        }
 
         for (raw in queries) {
             val cleanQuery = raw.replace(Regex("[/:?&#\"~]"), " ").replace(Regex("\\s+"), " ").trim()
@@ -45,10 +62,13 @@ class ZerochanProvider(
             } else {
                 encoded
             }
-            val url = "https://www.zerochan.net/$tagPath?json&l=24&p=$page&strict"
-            val browseUrl = "https://www.zerochan.net/$tagPath"
+            val dimSuffix = if (dimParam != null) "&d=$dimParam" else ""
+            val url = "https://www.zerochan.net/$tagPath?json&l=24&p=$page&s=$sortParam$dimSuffix&strict"
+            val browseUrl = "https://www.zerochan.net/$tagPath?s=$sortParam$dimSuffix"
 
-            val body = runCatching { http.getString(url, allowNonSuccessBody = true) }.getOrNull() ?: continue
+            val body = runCatching {
+                http.getString(url, allowNonSuccessBody = true)
+            }.getOrNull() ?: continue
             val jsonSlice = extractZerochanJsonObject(body) ?: continue
             val root = runCatching { http.json.parseToJsonElement(jsonSlice).jsonObject }.getOrNull() ?: continue
             val itemsArray = root["items"] as? JsonArray ?: continue
@@ -64,7 +84,6 @@ class ZerochanProvider(
                     .orEmpty()
                 val allItemTags = tagsList + primaryTag
 
-                // Guard against Zerochan silently dropping unknown series tags and returning generic art.
                 val matchesSeries = allItemTags.any { itemTag ->
                     queries.any { ref -> TitleCleaner.f1Similarity(ref, itemTag) >= 0.50 }
                 }
@@ -81,7 +100,7 @@ class ZerochanProvider(
                     source = ExtraSourceTab.ZEROCHAN,
                     thumbUrl = thumb,
                     fullUrl = thumb,
-                    originalUrl = "https://www.zerochan.net/$id",
+                    originalUrl = thumb,
                     postUrl = "https://www.zerochan.net/$id",
                     externalSourceUrl = source,
                     title = primaryTag.ifBlank { "#$id" },
@@ -89,7 +108,7 @@ class ZerochanProvider(
                     width = width,
                     height = height,
                     rating = "s",
-                    isThumbOnlyInApp = true,
+                    isThumbOnlyInApp = false,
                 )
             }
 
@@ -105,8 +124,23 @@ class ZerochanProvider(
 
         return ExtraPageResult(
             items = emptyList(),
-            note = "No verified Official Art found on Zerochan for this title.",
+            noteRes = MR.strings.krold_extras_note_zerochan_empty,
         )
+    }
+
+    /**
+     * Resolves display ("large"/"full") and full original ("full") URLs lazily via /<id>?json.
+     * Requires a desktop User-Agent (handled by ExtrasHttpClient for zerochan.net).
+     */
+    suspend fun resolveFullUrls(postId: String): Pair<String, String>? {
+        val url = "https://www.zerochan.net/$postId?json"
+        val body = runCatching { http.getString(url) }.getOrNull() ?: return null
+        val root = runCatching { http.json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+        val full = root["full"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
+        val large = root["large"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
+        val bestDisplay = full ?: large ?: return null
+        val bestOriginal = full ?: large ?: return null
+        return bestDisplay to bestOriginal
     }
 
     companion object {

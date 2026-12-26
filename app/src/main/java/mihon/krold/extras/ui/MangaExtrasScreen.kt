@@ -19,18 +19,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -41,6 +43,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,24 +59,29 @@ import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import dev.icerock.moko.resources.StringResource
 import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.AppBarTitle
+import eu.kanade.presentation.components.DropdownMenu
 import eu.kanade.tachiyomi.util.system.openInBrowser
 import mihon.core.navigation.LocalNavigator
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.OpenInNew
 import mihon.icons.materialsymbols.rounded.Edit
+import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.Public
 import mihon.icons.materialsymbols.rounded.Refresh
 import mihon.icons.materialsymbols.rounded.Search
 import mihon.icons.materialsymbols.rounded.Settings
+import mihon.krold.extras.model.CoverLocaleFilter
 import mihon.krold.extras.model.ExtraContentType
 import mihon.krold.extras.model.ExtraImage
 import mihon.krold.extras.model.ExtraRatingFilter
-import mihon.krold.extras.model.ExtraSortOrder
 import mihon.krold.extras.model.ExtraSourceTab
+import mihon.krold.extras.model.ExtrasFilterState
+import mihon.krold.extras.model.RatingBadgeTone
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
@@ -87,6 +97,7 @@ fun MangaExtrasScreen(mangaId: Long) {
     }
 
     val state by viewModel.state.collectAsState()
+    var showWebMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.mangaMissing) {
         if (state.mangaMissing) {
@@ -121,11 +132,47 @@ fun MangaExtrasScreen(mangaId: Long) {
                                 icon = MaterialSymbols.Rounded.Search,
                                 onClick = viewModel::openManualSearch,
                             ),
-                            AppBar.Action(
-                                title = stringResource(MR.strings.krold_extras_comic_natalie),
-                                icon = MaterialSymbols.Rounded.Public,
-                                onClick = { context.openInBrowser(viewModel.comicNatalieSearchUrl()) },
-                            ),
+                        ),
+                    )
+                    Box {
+                        IconButton(onClick = { showWebMenu = true }) {
+                            Icon(
+                                imageVector = MaterialSymbols.Rounded.Public,
+                                contentDescription = stringResource(MR.strings.krold_extras_web_menu),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showWebMenu,
+                            onDismissRequest = { showWebMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(MR.strings.krold_extras_web_google_images)) },
+                                onClick = {
+                                    showWebMenu = false
+                                    context.openInBrowser(viewModel.googleImagesSearchUrl())
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(MR.strings.krold_extras_comic_natalie)) },
+                                onClick = {
+                                    showWebMenu = false
+                                    context.openInBrowser(viewModel.comicNatalieSearchUrl())
+                                },
+                            )
+                            val activeUrl = activeTabState.result.browseUrl
+                            if (!activeUrl.isNullOrBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(MR.strings.krold_extras_open_web)) },
+                                    onClick = {
+                                        showWebMenu = false
+                                        context.openInBrowser(activeUrl)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    AppBarActions(
+                        actions = listOf(
                             AppBar.Action(
                                 title = stringResource(MR.strings.krold_extras_settings),
                                 icon = MaterialSymbols.Rounded.Settings,
@@ -144,7 +191,10 @@ fun MangaExtrasScreen(mangaId: Long) {
                 .fillMaxSize()
                 .padding(contentPadding),
         ) {
-            PrimaryTabRow(selectedTabIndex = selectedTabIndex) {
+            PrimaryScrollableTabRow(
+                selectedTabIndex = selectedTabIndex,
+                edgePadding = 8.dp,
+            ) {
                 visibleTabs.forEach { tab ->
                     Tab(
                         selected = tab == state.selectedTab,
@@ -160,17 +210,14 @@ fun MangaExtrasScreen(mangaId: Long) {
                 }
             }
 
-            if (state.selectedTab != ExtraSourceTab.COVERS) {
-                ExtrasFilterBar(
-                    tab = state.selectedTab,
-                    contentType = state.contentType,
-                    ratingFilter = state.ratingFilter,
-                    sortOrder = state.sortOrder,
-                    onContentType = viewModel::setContentType,
-                    onRatingFilter = viewModel::setRatingFilter,
-                    onSortOrder = viewModel::setSortOrder,
-                )
-            }
+            ExtrasQuickFilterBar(
+                tab = state.selectedTab,
+                filters = state.filters,
+                onContentType = viewModel::setContentType,
+                onRatingFilter = viewModel::setRatingFilter,
+                onCoverLocale = viewModel::setCoverLocale,
+                onOpenAllFilters = viewModel::openFilterSheet,
+            )
 
             MatchedTagStrip(
                 tab = state.selectedTab,
@@ -208,7 +255,7 @@ fun MangaExtrasScreen(mangaId: Long) {
 
                     activeTabState.result.items.isEmpty() -> {
                         ExtrasEmptyState(
-                            note = activeTabState.result.note,
+                            noteRes = activeTabState.result.noteRes,
                             browseUrl = activeTabState.result.browseUrl,
                             onManualSearch = viewModel::openManualSearch,
                             onOpenWeb = { url -> context.openInBrowser(url) },
@@ -219,9 +266,10 @@ fun MangaExtrasScreen(mangaId: Long) {
                         ExtrasImageGrid(
                             items = activeTabState.result.items,
                             imageLoader = viewModel.imageLoader,
+                            showRatingBadges = state.settings.showRatingBadges,
                             hasMore = activeTabState.result.hasMore,
                             isLoadingMore = activeTabState.isLoadingMore,
-                            onImageClick = viewModel::openViewer,
+                            onImageClick = viewModel::openViewerAt,
                             onLoadMore = viewModel::loadMore,
                         )
                     }
@@ -230,18 +278,35 @@ fun MangaExtrasScreen(mangaId: Long) {
         }
     }
 
-    state.viewerImage?.let { selected ->
+    val viewerIndex = state.viewerIndex
+    val activeItems = activeTabState.result.items
+    if (viewerIndex != null && activeItems.isNotEmpty()) {
         ExtraImageViewerDialog(
-            image = selected,
+            items = activeItems,
+            initialIndex = viewerIndex.coerceIn(0, activeItems.lastIndex),
+            mangaTitle = state.manga?.title.orEmpty(),
             imageLoader = viewModel.imageLoader,
             isBusy = state.isViewerActionBusy,
             canSetAsCover = state.manga?.favorite == true,
             snackbarHostState = viewModel.snackbarHostState,
-            onShareClick = { viewModel.shareImage(context, selected) },
-            onSaveClick = { viewModel.saveImage(selected) },
-            onSetCoverClick = { viewModel.setAsCover(selected) },
-            onOpenBrowserClick = { context.openInBrowser(selected.postUrl) },
+            onPageChanged = viewModel::onViewerPageChanged,
+            onShareClick = { img -> viewModel.shareImage(context, img) },
+            onSaveClick = { img -> viewModel.saveImage(context, img) },
+            onSetCoverClick = { img -> viewModel.setAsCover(context, img) },
+            onOpenBrowserClick = { img -> context.openInBrowser(img.postUrl) },
             onDismissRequest = viewModel::closeViewer,
+        )
+    }
+
+    if (state.showFilterSheet) {
+        ExtrasFilterSheet(
+            tab = state.selectedTab,
+            filters = state.filters,
+            hasDanbooruCredentials = state.settings.hasDanbooruCredentials,
+            hasPixivSession = state.settings.hasPixivSession,
+            onApply = viewModel::applyFilters,
+            onReset = viewModel::resetFilters,
+            onDismissRequest = viewModel::closeFilterSheet,
         )
     }
 
@@ -263,22 +328,23 @@ fun MangaExtrasScreen(mangaId: Long) {
         ExtrasSettingsSheet(
             settings = state.settings,
             onSave = viewModel::saveSettings,
-            onClearCache = viewModel::clearCache,
+            onClearCache = { viewModel.clearCache(context) },
             onDismissRequest = viewModel::closeSettings,
         )
     }
 }
 
 @Composable
-private fun ExtrasFilterBar(
+private fun ExtrasQuickFilterBar(
     tab: ExtraSourceTab,
-    contentType: ExtraContentType,
-    ratingFilter: ExtraRatingFilter,
-    sortOrder: ExtraSortOrder,
+    filters: ExtrasFilterState,
     onContentType: (ExtraContentType) -> Unit,
     onRatingFilter: (ExtraRatingFilter) -> Unit,
-    onSortOrder: (ExtraSortOrder) -> Unit,
+    onCoverLocale: (CoverLocaleFilter) -> Unit,
+    onOpenAllFilters: () -> Unit,
 ) {
+    val hasAdvanced = filters.hasAdvancedFilters(tab)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -287,59 +353,95 @@ private fun ExtrasFilterBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (tab == ExtraSourceTab.DANBOORU || tab == ExtraSourceTab.ZEROCHAN) {
-            FilterChip(
-                selected = contentType == ExtraContentType.OFFICIAL,
-                onClick = { onContentType(ExtraContentType.OFFICIAL) },
-                label = { Text(stringResource(MR.strings.krold_extras_filter_official)) },
-            )
-            if (tab == ExtraSourceTab.DANBOORU) {
+        FilterChip(
+            selected = hasAdvanced,
+            onClick = onOpenAllFilters,
+            leadingIcon = {
+                Icon(
+                    imageVector = MaterialSymbols.Rounded.FilterList,
+                    contentDescription = null,
+                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                )
+            },
+            label = { Text(stringResource(MR.strings.krold_extras_filters_button)) },
+        )
+
+        VerticalDivider(modifier = Modifier.height(FilterChipDefaults.Height))
+
+        when (tab) {
+            ExtraSourceTab.COVERS -> {
                 FilterChip(
-                    selected = contentType == ExtraContentType.UNOFFICIAL,
+                    selected = filters.coverLocale == CoverLocaleFilter.ORIGINAL_JA,
+                    onClick = { onCoverLocale(CoverLocaleFilter.ORIGINAL_JA) },
+                    label = { Text(stringResource(MR.strings.krold_extras_cover_jp)) },
+                )
+                FilterChip(
+                    selected = filters.coverLocale == CoverLocaleFilter.ALL,
+                    onClick = { onCoverLocale(CoverLocaleFilter.ALL) },
+                    label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
+                )
+            }
+
+            ExtraSourceTab.DANBOORU -> {
+                FilterChip(
+                    selected = filters.contentType == ExtraContentType.OFFICIAL,
+                    onClick = { onContentType(ExtraContentType.OFFICIAL) },
+                    label = { Text(stringResource(MR.strings.krold_extras_filter_official)) },
+                )
+                FilterChip(
+                    selected = filters.contentType == ExtraContentType.UNOFFICIAL,
                     onClick = { onContentType(ExtraContentType.UNOFFICIAL) },
                     label = { Text(stringResource(MR.strings.krold_extras_filter_unofficial)) },
                 )
-            }
-            FilterChip(
-                selected = contentType == ExtraContentType.ALL,
-                onClick = { onContentType(ExtraContentType.ALL) },
-                label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
-            )
-        }
-
-        if (tab == ExtraSourceTab.DANBOORU || tab == ExtraSourceTab.YANDERE) {
-            if (tab == ExtraSourceTab.DANBOORU) {
+                FilterChip(
+                    selected = filters.contentType == ExtraContentType.ALL,
+                    onClick = { onContentType(ExtraContentType.ALL) },
+                    label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
+                )
                 VerticalDivider(modifier = Modifier.height(FilterChipDefaults.Height))
+                QuickRatingChips(filters.ratingFilter, onRatingFilter)
             }
-            FilterChip(
-                selected = ratingFilter == ExtraRatingFilter.ALL,
-                onClick = { onRatingFilter(ExtraRatingFilter.ALL) },
-                label = { Text(stringResource(MR.strings.krold_extras_rating_all)) },
-            )
-            FilterChip(
-                selected = ratingFilter == ExtraRatingFilter.SFW,
-                onClick = { onRatingFilter(ExtraRatingFilter.SFW) },
-                label = { Text(stringResource(MR.strings.krold_extras_rating_sfw)) },
-            )
-            FilterChip(
-                selected = ratingFilter == ExtraRatingFilter.NSFW,
-                onClick = { onRatingFilter(ExtraRatingFilter.NSFW) },
-                label = { Text(stringResource(MR.strings.krold_extras_rating_nsfw)) },
-            )
 
-            VerticalDivider(modifier = Modifier.height(FilterChipDefaults.Height))
-            FilterChip(
-                selected = sortOrder == ExtraSortOrder.RECENT,
-                onClick = { onSortOrder(ExtraSortOrder.RECENT) },
-                label = { Text(stringResource(MR.strings.krold_extras_sort_recent)) },
-            )
-            FilterChip(
-                selected = sortOrder == ExtraSortOrder.SCORE,
-                onClick = { onSortOrder(ExtraSortOrder.SCORE) },
-                label = { Text(stringResource(MR.strings.krold_extras_sort_score)) },
-            )
+            ExtraSourceTab.YANDERE, ExtraSourceTab.PIXIV -> {
+                QuickRatingChips(filters.ratingFilter, onRatingFilter)
+            }
+
+            ExtraSourceTab.ZEROCHAN -> {
+                FilterChip(
+                    selected = filters.contentType == ExtraContentType.OFFICIAL,
+                    onClick = { onContentType(ExtraContentType.OFFICIAL) },
+                    label = { Text(stringResource(MR.strings.krold_extras_filter_official)) },
+                )
+                FilterChip(
+                    selected = filters.contentType != ExtraContentType.OFFICIAL,
+                    onClick = { onContentType(ExtraContentType.ALL) },
+                    label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun QuickRatingChips(
+    ratingFilter: ExtraRatingFilter,
+    onRatingFilter: (ExtraRatingFilter) -> Unit,
+) {
+    FilterChip(
+        selected = ratingFilter == ExtraRatingFilter.ALL,
+        onClick = { onRatingFilter(ExtraRatingFilter.ALL) },
+        label = { Text(stringResource(MR.strings.krold_extras_rating_all)) },
+    )
+    FilterChip(
+        selected = ratingFilter == ExtraRatingFilter.SFW,
+        onClick = { onRatingFilter(ExtraRatingFilter.SFW) },
+        label = { Text(stringResource(MR.strings.krold_extras_rating_sfw)) },
+    )
+    FilterChip(
+        selected = ratingFilter == ExtraRatingFilter.NSFW,
+        onClick = { onRatingFilter(ExtraRatingFilter.NSFW) },
+        label = { Text(stringResource(MR.strings.krold_extras_rating_nsfw)) },
+    )
 }
 
 @Composable
@@ -363,11 +465,17 @@ private fun MatchedTagStrip(
                 .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val unit = stringResource(
+                if (tab == ExtraSourceTab.COVERS) {
+                    MR.strings.krold_extras_unit_covers
+                } else {
+                    MR.strings.krold_extras_unit_posts
+                },
+            )
             val tagText = buildString {
                 if (hasOverride) append("[Manual] ")
                 append(matchedTag ?: "—")
                 if (totalPosts != null && totalPosts > 0) {
-                    val unit = if (tab == ExtraSourceTab.COVERS) "covers" else "posts"
                     append(" · $totalPosts $unit")
                 }
             }
@@ -415,9 +523,10 @@ private fun MatchedTagStrip(
 private fun ExtrasImageGrid(
     items: List<ExtraImage>,
     imageLoader: ImageLoader,
+    showRatingBadges: Boolean,
     hasMore: Boolean,
     isLoadingMore: Boolean,
-    onImageClick: (ExtraImage) -> Unit,
+    onImageClick: (Int) -> Unit,
     onLoadMore: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -428,11 +537,11 @@ private fun ExtrasImageGrid(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        items(items = items, key = { "${it.source.name}_${it.id}" }) { item ->
+        itemsIndexed(items = items, key = { _, it -> "${it.source.name}_${it.id}" }) { index, item ->
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onImageClick(item) },
+                    .clickable { onImageClick(index) },
             ) {
                 Column {
                     Box(
@@ -450,14 +559,16 @@ private fun ExtrasImageGrid(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        if (item.rating.isNotBlank() && item.source != ExtraSourceTab.COVERS) {
-                            val pillColor = when {
-                                item.isNsfw && item.rating.equals("e", ignoreCase = true) -> Color(0xCCDC2626)
-                                item.isNsfw -> Color(0xCCD97706)
-                                else -> Color(0xCC16A34A)
+                        val ratingLabel = if (showRatingBadges) item.readableRatingLabel() else null
+                        if (ratingLabel != null) {
+                            val pillColor = when (item.ratingBadgeTone()) {
+                                RatingBadgeTone.SAFE -> Color(0xCC16A34A)
+                                RatingBadgeTone.ECCHI -> Color(0xCC0284C7)
+                                RatingBadgeTone.NSFW -> Color(0xCCD97706)
+                                RatingBadgeTone.EXPLICIT -> Color(0xCCDC2626)
                             }
                             Text(
-                                text = item.rating.uppercase(),
+                                text = ratingLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
@@ -521,7 +632,7 @@ private fun ExtrasImageGrid(
 
 @Composable
 private fun ExtrasEmptyState(
-    note: String?,
+    noteRes: StringResource?,
     browseUrl: String?,
     onManualSearch: () -> Unit,
     onOpenWeb: (String) -> Unit,
@@ -537,7 +648,7 @@ private fun ExtrasEmptyState(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = note ?: stringResource(MR.strings.krold_extras_empty),
+                text = stringResource(noteRes ?: MR.strings.krold_extras_empty),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -566,6 +677,7 @@ private fun tabLabel(tab: ExtraSourceTab): String {
         ExtraSourceTab.COVERS -> stringResource(MR.strings.krold_extras_tab_covers)
         ExtraSourceTab.DANBOORU -> "Danbooru"
         ExtraSourceTab.YANDERE -> "Yande.re"
+        ExtraSourceTab.PIXIV -> "Pixiv"
         ExtraSourceTab.ZEROCHAN -> "Zerochan"
     }
 }

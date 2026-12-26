@@ -7,11 +7,13 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mihon.krold.extras.model.CoverLocaleFilter
 import mihon.krold.extras.model.ExtraImage
 import mihon.krold.extras.model.ExtraPageResult
 import mihon.krold.extras.model.ExtraSourceTab
 import mihon.krold.extras.network.ExtrasHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import tachiyomi.i18n.MR
 
 @Inject
 @SingleIn(AppScope::class)
@@ -19,11 +21,15 @@ class MangaDexCoversProvider(
     private val http: ExtrasHttpClient,
 ) {
 
-    suspend fun fetchCovers(mangaDexId: String?): ExtraPageResult {
+    suspend fun fetchCovers(
+        mangaDexId: String?,
+        displayTitle: String? = null,
+        localeFilter: CoverLocaleFilter = CoverLocaleFilter.ORIGINAL_JA,
+    ): ExtraPageResult {
         if (mangaDexId.isNullOrBlank()) {
             return ExtraPageResult(
                 items = emptyList(),
-                note = "No MangaDex match found automatically. Use manual search to pick the manga.",
+                noteRes = MR.strings.krold_extras_note_no_mangadex,
             )
         }
 
@@ -37,7 +43,7 @@ class MangaDexCoversProvider(
         val body = runCatching { http.getString(url) }.getOrNull()
             ?: return ExtraPageResult(
                 browseUrl = "https://mangadex.org/title/$mangaDexId?tab=art",
-                note = "Could not load covers from MangaDex.",
+                noteRes = MR.strings.krold_extras_note_mangadex_error,
             )
 
         val root = runCatching { http.json.parseToJsonElement(body).jsonObject }.getOrNull()
@@ -67,28 +73,42 @@ class MangaDexCoversProvider(
                     subtitle = locale.uppercase(),
                     rating = "g",
                 ),
+                locale = locale.lowercase(),
                 volumeNumber = volume?.toDoubleOrNull() ?: Double.MAX_VALUE,
-                isJapanese = locale.equals("ja", ignoreCase = true),
             )
         }
 
-        val sorted = rawCovers.sortedWith(
-            compareByDescending<RawCover> { it.isJapanese }
+        val filtered = when (localeFilter) {
+            CoverLocaleFilter.ALL -> rawCovers
+            CoverLocaleFilter.ORIGINAL_JA -> {
+                rawCovers.filter { it.locale == "ja" }.ifEmpty { rawCovers }
+            }
+            CoverLocaleFilter.EN -> rawCovers.filter { it.locale == "en" }
+            CoverLocaleFilter.ES -> rawCovers.filter { it.locale == "es" || it.locale == "es-la" }
+        }
+
+        val sorted = filtered.sortedWith(
+            compareByDescending<RawCover> { it.locale == "ja" }
                 .thenBy { it.volumeNumber },
         ).map { it.image }
 
         return ExtraPageResult(
             items = sorted,
             hasMore = false,
-            matchedTag = mangaDexId,
+            matchedTag = displayTitle?.takeIf { it.isNotBlank() } ?: mangaDexId,
             totalPosts = sorted.size,
             browseUrl = "https://mangadex.org/title/$mangaDexId?tab=art",
+            noteRes = if (sorted.isEmpty() && rawCovers.isNotEmpty()) {
+                MR.strings.krold_extras_note_covers_lang_empty
+            } else {
+                null
+            },
         )
     }
 
     private data class RawCover(
         val image: ExtraImage,
+        val locale: String,
         val volumeNumber: Double,
-        val isJapanese: Boolean,
     )
 }

@@ -9,6 +9,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import mihon.krold.extras.model.ExtraImage
+import mihon.krold.extras.model.ExtraOrientationFilter
 import mihon.krold.extras.model.ExtraPageResult
 import mihon.krold.extras.model.ExtraRatingFilter
 import mihon.krold.extras.model.ExtraSortOrder
@@ -17,6 +18,8 @@ import mihon.krold.extras.model.TagSuggestion
 import mihon.krold.extras.network.ExtrasHttpClient
 import mihon.krold.extras.resolver.TitleCleaner
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import tachiyomi.i18n.MR
+import kotlin.math.abs
 
 @Inject
 @SingleIn(AppScope::class)
@@ -61,19 +64,27 @@ class YandereProvider(
         page: Int,
         ratingFilter: ExtraRatingFilter,
         sortOrder: ExtraSortOrder,
+        orientation: ExtraOrientationFilter = ExtraOrientationFilter.ALL,
+        hdOnly: Boolean = false,
     ): ExtraPageResult {
         val tagParts = mutableListOf(tag.trim())
         when (ratingFilter) {
-            ExtraRatingFilter.SFW -> tagParts.add("rating:s")
+            ExtraRatingFilter.SFW, ExtraRatingFilter.GENERAL_ONLY, ExtraRatingFilter.SENSITIVE_ONLY -> {
+                tagParts.add("rating:s")
+            }
             ExtraRatingFilter.NSFW -> tagParts.add("-rating:s")
+            ExtraRatingFilter.EXPLICIT_ONLY -> tagParts.add("rating:e")
             ExtraRatingFilter.ALL -> Unit
+        }
+        if (hdOnly) {
+            tagParts.add("width:>=1500")
         }
         if (sortOrder == ExtraSortOrder.SCORE) {
             tagParts.add("order:score")
         }
         val queryTags = tagParts.joinToString(" ")
 
-        val limit = 30
+        val limit = if (orientation == ExtraOrientationFilter.ALL) 30 else 50
         val url = "https://yande.re/post.json".toHttpUrl().newBuilder()
             .addQueryParameter("tags", queryTags)
             .addQueryParameter("page", page.toString())
@@ -91,7 +102,7 @@ class YandereProvider(
                 matchedTag = tag,
                 totalPosts = totalTagPosts,
                 browseUrl = browseUrl,
-                note = "Could not connect to Yande.re.",
+                noteRes = MR.strings.krold_extras_note_yandere_error,
             )
 
         val arr = runCatching { http.json.parseToJsonElement(body) as? JsonArray }.getOrNull()
@@ -101,7 +112,7 @@ class YandereProvider(
                 browseUrl = browseUrl,
             )
 
-        val items = arr.mapNotNull { elem ->
+        val rawItems = arr.mapNotNull { elem ->
             val obj = elem.jsonObject
             val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
             val preview = obj["preview_url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
@@ -128,6 +139,15 @@ class YandereProvider(
                 rating = rating,
                 score = score,
             )
+        }
+
+        val items = when (orientation) {
+            ExtraOrientationFilter.ALL -> rawItems
+            ExtraOrientationFilter.PORTRAIT -> rawItems.filter { it.height > it.width }
+            ExtraOrientationFilter.LANDSCAPE -> rawItems.filter { it.width > it.height }
+            ExtraOrientationFilter.SQUARE -> rawItems.filter {
+                it.width > 0 && it.height > 0 && abs(it.width - it.height) <= it.width * 0.15
+            }
         }
 
         return ExtraPageResult(

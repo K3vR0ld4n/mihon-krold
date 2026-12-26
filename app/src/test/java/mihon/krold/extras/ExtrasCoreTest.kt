@@ -4,11 +4,18 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.doubles.shouldBeGreaterThan
 import io.kotest.matchers.doubles.shouldBeLessThan
 import io.kotest.matchers.shouldBe
+import mihon.krold.extras.model.CoverLocaleFilter
+import mihon.krold.extras.model.DanbooruOfficialSubtype
 import mihon.krold.extras.model.ExtraContentType
 import mihon.krold.extras.model.ExtraImage
+import mihon.krold.extras.model.ExtraOrientationFilter
 import mihon.krold.extras.model.ExtraRatingFilter
 import mihon.krold.extras.model.ExtraSortOrder
 import mihon.krold.extras.model.ExtraSourceTab
+import mihon.krold.extras.model.ExtrasFilterState
+import mihon.krold.extras.model.ExtrasSettings
+import mihon.krold.extras.model.RatingBadgeTone
+import mihon.krold.extras.model.ResolvedIdentity
 import mihon.krold.extras.provider.DanbooruProvider
 import mihon.krold.extras.provider.ZerochanProvider
 import mihon.krold.extras.resolver.TitleCleaner
@@ -91,6 +98,77 @@ class ExtrasCoreTest {
             sortOrder = ExtraSortOrder.SCORE,
             hasCredentials = true,
         ) shouldBe "bocchi_the_rock! official_art rating:g,s order:score"
+
+        DanbooruProvider.buildDanbooruTags(
+            tag = "bocchi_the_rock!",
+            contentType = ExtraContentType.OFFICIAL,
+            ratingFilter = ExtraRatingFilter.GENERAL_ONLY,
+            sortOrder = ExtraSortOrder.RECENT,
+            staticOnly = true,
+            officialSubtype = DanbooruOfficialSubtype.MANGA_COVER,
+            hasCredentials = false,
+        ) shouldBe "bocchi_the_rock! manga_cover"
+
+        DanbooruProvider.buildDanbooruTags(
+            tag = "bocchi_the_rock!",
+            contentType = ExtraContentType.OFFICIAL,
+            ratingFilter = ExtraRatingFilter.SENSITIVE_ONLY,
+            sortOrder = ExtraSortOrder.SCORE,
+            staticOnly = true,
+            officialSubtype = DanbooruOfficialSubtype.SCAN,
+            hasCredentials = true,
+        ) shouldBe "bocchi_the_rock! scan official_art rating:s -animated order:score"
+    }
+
+    @Test
+    fun `readable rating labels distinguish Danbooru Ecchi from Yandere SFW`() {
+        val dbG = ExtraImage("1", ExtraSourceTab.DANBOORU, "", "", "", "", null, "#1", rating = "g")
+        val dbS = ExtraImage("2", ExtraSourceTab.DANBOORU, "", "", "", "", null, "#2", rating = "s")
+        val dbQ = ExtraImage("3", ExtraSourceTab.DANBOORU, "", "", "", "", null, "#3", rating = "q")
+        val dbE = ExtraImage("4", ExtraSourceTab.DANBOORU, "", "", "", "", null, "#4", rating = "e")
+        val ydS = ExtraImage("5", ExtraSourceTab.YANDERE, "", "", "", "", null, "#5", rating = "s")
+        val cov = ExtraImage("6", ExtraSourceTab.COVERS, "", "", "", "", null, "Vol. 1", rating = "g")
+
+        dbG.readableRatingLabel() shouldBe "SFW"
+        dbG.ratingBadgeTone() shouldBe RatingBadgeTone.SAFE
+        dbS.readableRatingLabel() shouldBe "Ecchi"
+        dbS.ratingBadgeTone() shouldBe RatingBadgeTone.ECCHI
+        dbQ.readableRatingLabel() shouldBe "NSFW"
+        dbQ.ratingBadgeTone() shouldBe RatingBadgeTone.NSFW
+        dbE.readableRatingLabel() shouldBe "18+"
+        dbE.ratingBadgeTone() shouldBe RatingBadgeTone.EXPLICIT
+        ydS.readableRatingLabel() shouldBe "SFW"
+        ydS.ratingBadgeTone() shouldBe RatingBadgeTone.SAFE
+        cov.readableRatingLabel() shouldBe null
+    }
+
+    @Test
+    fun `static image check filters out mp4 and webm posts`() {
+        val jpg = ExtraImage("1", ExtraSourceTab.DANBOORU, "", "", "https://a/1.jpg", "", null, "#1")
+        val mp4 = ExtraImage("2", ExtraSourceTab.DANBOORU, "", "", "https://a/2.mp4", "", null, "#2")
+        val webm = ExtraImage("3", ExtraSourceTab.DANBOORU, "", "", "https://a/3.webm", "", null, "#3")
+
+        val onlyStatic = DanbooruProvider.applyClientFilters(
+            listOf(jpg, mp4, webm),
+            ExtraRatingFilter.ALL,
+            ExtraSortOrder.RECENT,
+            staticOnly = true,
+        )
+        onlyStatic.map { it.id } shouldBe listOf("1")
+    }
+
+    @Test
+    fun `hasAdvancedFilters detects per-tab advanced options`() {
+        val defaults = ExtrasFilterState()
+        ExtraSourceTab.entries.forEach { tab ->
+            defaults.hasAdvancedFilters(tab) shouldBe false
+        }
+
+        defaults.copy(coverLocale = CoverLocaleFilter.EN).hasAdvancedFilters(ExtraSourceTab.COVERS) shouldBe true
+        defaults.copy(danbooruStaticOnly = true).hasAdvancedFilters(ExtraSourceTab.DANBOORU) shouldBe true
+        defaults.copy(orientation = ExtraOrientationFilter.LANDSCAPE)
+            .hasAdvancedFilters(ExtraSourceTab.YANDERE) shouldBe true
+        defaults.copy(sortOrder = ExtraSortOrder.SCORE).hasAdvancedFilters(ExtraSourceTab.ZEROCHAN) shouldBe true
     }
 
     @Test
@@ -123,5 +201,42 @@ class ExtrasCoreTest {
         val raw = "{\n$inner\n<!-- html -->\n}"
         val extracted = ZerochanProvider.extractZerochanJsonObject(raw)
         extracted shouldBe inner
+    }
+
+    @Test
+    fun `enabledTabs never returns empty and respects per-tab toggles`() {
+        val noneEnabled = ExtrasSettings(
+            enableCovers = false,
+            enableDanbooru = false,
+            enableYandere = false,
+            enablePixiv = false,
+            enableZerochan = false,
+        )
+        noneEnabled.enabledTabs() shouldBe listOf(ExtraSourceTab.COVERS)
+
+        val custom = ExtrasSettings(
+            enableCovers = true,
+            enableDanbooru = true,
+            enableYandere = false,
+            enablePixiv = true,
+            enableZerochan = false,
+        )
+        custom.enabledTabs() shouldBe listOf(
+            ExtraSourceTab.COVERS,
+            ExtraSourceTab.DANBOORU,
+            ExtraSourceTab.PIXIV,
+        )
+    }
+
+    @Test
+    fun `resolved identity prefers readable display title and Japanese first for Pixiv`() {
+        val id = ResolvedIdentity(
+            mangaDexId = "77b76e14-681c-4310-86e7-481ab4637618",
+            romaji = "Ore no Yubisaki de Nureru Sekai",
+            english = "A World Wet with My Fingertips",
+            japanese = "俺の指先で濡れる世界",
+        )
+        id.displayTitle("Fallback") shouldBe "Ore no Yubisaki de Nureru Sekai"
+        id.pixivCandidateTitles("Fallback").first() shouldBe "俺の指先で濡れる世界"
     }
 }

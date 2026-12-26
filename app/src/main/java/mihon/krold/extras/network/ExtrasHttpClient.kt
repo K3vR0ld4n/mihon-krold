@@ -55,10 +55,25 @@ class ExtrasHttpClient(
                 ),
             )
             .addInterceptor { chain ->
-                val req = chain.request().newBuilder()
-                    .header("User-Agent", APP_USER_AGENT)
-                    .build()
-                chain.proceed(req)
+                val original = chain.request()
+                val host = original.url.host.lowercase()
+                val builder = original.newBuilder()
+                if (host.endsWith("pximg.net") || host.endsWith("pixiv.net")) {
+                    if (original.header("Referer") == null) {
+                        builder.header("Referer", "https://www.pixiv.net/")
+                    }
+                    if (original.header("User-Agent") == null) {
+                        builder.header("User-Agent", PIXIV_USER_AGENT)
+                    }
+                } else if (host.endsWith("zerochan.net")) {
+                    // Zerochan routes UAs containing "Android" to mobile HTML, breaking /<id>?json full-res.
+                    if (original.header("User-Agent") == null) {
+                        builder.header("User-Agent", ZEROCHAN_USER_AGENT)
+                    }
+                } else if (original.header("User-Agent") == null) {
+                    builder.header("User-Agent", APP_USER_AGENT)
+                }
+                chain.proceed(builder.build())
             }
             .build()
     }
@@ -154,6 +169,10 @@ class ExtrasHttpClient(
 
     companion object {
         const val APP_USER_AGENT = "MihonKrold/1.0 - Android"
+        const val ZEROCHAN_USER_AGENT = "MihonKrold/1.0 - Desktop"
+        const val PIXIV_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

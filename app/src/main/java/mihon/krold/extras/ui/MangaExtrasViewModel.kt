@@ -29,28 +29,33 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import mihon.krold.extras.model.CoverLocaleFilter
 import mihon.krold.extras.model.ExtraContentType
 import mihon.krold.extras.model.ExtraImage
 import mihon.krold.extras.model.ExtraPageResult
 import mihon.krold.extras.model.ExtraRatingFilter
-import mihon.krold.extras.model.ExtraSortOrder
 import mihon.krold.extras.model.ExtraSourceTab
+import mihon.krold.extras.model.ExtrasFilterState
 import mihon.krold.extras.model.ExtrasSettings
 import mihon.krold.extras.model.MangaDexSearchCandidate
 import mihon.krold.extras.model.MangaExtraOverride
+import mihon.krold.extras.model.ManualSearchMode
 import mihon.krold.extras.model.ResolvedIdentity
 import mihon.krold.extras.model.TagSuggestion
 import mihon.krold.extras.network.ExtrasHttpClient
 import mihon.krold.extras.provider.DanbooruProvider
 import mihon.krold.extras.provider.MangaDexCoversProvider
+import mihon.krold.extras.provider.PixivProvider
 import mihon.krold.extras.provider.YandereProvider
 import mihon.krold.extras.provider.ZerochanProvider
 import mihon.krold.extras.resolver.TitleCleaner
 import mihon.krold.extras.resolver.TitleResolver
 import mihon.krold.extras.storage.ExtrasStore
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.i18n.MR
 import tachiyomi.source.local.image.LocalCoverManager
 import java.io.ByteArrayInputStream
 import java.net.URLEncoder
@@ -69,6 +74,7 @@ class MangaExtrasViewModel(
     private val mangaDexCovers: MangaDexCoversProvider,
     private val danbooruProvider: DanbooruProvider,
     private val yandereProvider: YandereProvider,
+    private val pixivProvider: PixivProvider,
     private val zerochanProvider: ZerochanProvider,
 ) : ViewModel() {
 
@@ -95,6 +101,7 @@ class MangaExtrasViewModel(
             val settings = store.getSettings()
             val override = store.getOverride(mangaId)
             val cachedIdentity = store.getCachedIdentity(mangaId)
+            val initialTab = settings.enabledTabs().first()
 
             state.update {
                 it.copy(
@@ -102,8 +109,11 @@ class MangaExtrasViewModel(
                     settings = settings,
                     override = override,
                     identity = cachedIdentity,
-                    contentType = settings.defaultContentType,
-                    ratingFilter = settings.defaultRatingFilter,
+                    selectedTab = initialTab,
+                    filters = ExtrasFilterState(
+                        contentType = settings.defaultContentType,
+                        ratingFilter = settings.defaultRatingFilter,
+                    ),
                     isInitializing = cachedIdentity == null,
                 )
             }
@@ -113,7 +123,7 @@ class MangaExtrasViewModel(
             }.also { store.putCachedIdentity(mangaId, it) }
 
             state.update { it.copy(identity = identity, isInitializing = false) }
-            loadTabIfNeeded(state.value.selectedTab, force = false)
+            loadTabIfNeeded(initialTab, force = false)
         }
     }
 
@@ -130,20 +140,38 @@ class MangaExtrasViewModel(
     }
 
     fun setContentType(contentType: ExtraContentType) {
-        if (state.value.contentType == contentType) return
-        state.update { it.copy(contentType = contentType) }
+        if (state.value.filters.contentType == contentType) return
+        state.update { it.copy(filters = it.filters.copy(contentType = contentType)) }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
     fun setRatingFilter(ratingFilter: ExtraRatingFilter) {
-        if (state.value.ratingFilter == ratingFilter) return
-        state.update { it.copy(ratingFilter = ratingFilter) }
+        if (state.value.filters.ratingFilter == ratingFilter) return
+        state.update { it.copy(filters = it.filters.copy(ratingFilter = ratingFilter)) }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
-    fun setSortOrder(sortOrder: ExtraSortOrder) {
-        if (state.value.sortOrder == sortOrder) return
-        state.update { it.copy(sortOrder = sortOrder) }
+    fun setCoverLocale(locale: CoverLocaleFilter) {
+        if (state.value.filters.coverLocale == locale) return
+        state.update { it.copy(filters = it.filters.copy(coverLocale = locale)) }
+        loadTabIfNeeded(state.value.selectedTab, force = true)
+    }
+
+    fun openFilterSheet() {
+        state.update { it.copy(showFilterSheet = true) }
+    }
+
+    fun closeFilterSheet() {
+        state.update { it.copy(showFilterSheet = false) }
+    }
+
+    fun applyFilters(newFilters: ExtrasFilterState) {
+        state.update { it.copy(filters = newFilters, showFilterSheet = false) }
+        loadTabIfNeeded(state.value.selectedTab, force = true)
+    }
+
+    fun resetFilters() {
+        state.update { it.copy(filters = ExtrasFilterState(), showFilterSheet = false) }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
@@ -177,32 +205,88 @@ class MangaExtrasViewModel(
         }
     }
 
-    fun openViewer(image: ExtraImage) {
-        state.update { it.copy(viewerImage = image) }
+    fun openViewerAt(index: Int) {
+        state.update { it.copy(viewerIndex = index) }
+        val tab = state.value.selectedTab
+        val item = state.value.tabs[tab]?.result?.items?.getOrNull(index) ?: return
+        resolveFullResForItem(tab, item)
+    }
+
+    fun onViewerPageChanged(index: Int) {
+        val cur = state.value
+        val tab = cur.selectedTab
+        val tabState = cur.tabs[tab] ?: return
+        val items = tabState.result.items
+        if (index !in items.indices) return
+        state.update { it.copy(viewerIndex = index) }
+        resolveFullResForItem(tab, items[index])
+        if (index >= items.lastIndex - 2 && tabState.result.hasMore && !tabState.isLoadingMore) {
+            loadMore()
+        }
     }
 
     fun closeViewer() {
-        state.update { it.copy(viewerImage = null) }
+        state.update { it.copy(viewerIndex = null) }
+    }
+
+    private fun resolveFullResForItem(tab: ExtraSourceTab, image: ExtraImage) {
+        if (image.originalUrl != image.thumbUrl) return
+        if (image.source != ExtraSourceTab.PIXIV && image.source != ExtraSourceTab.ZEROCHAN) return
+
+        viewModelScope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                when (image.source) {
+                    ExtraSourceTab.PIXIV -> pixivProvider.resolveFullUrls(image.id, state.value.settings)
+                    ExtraSourceTab.ZEROCHAN -> zerochanProvider.resolveFullUrls(image.id)
+                    else -> null
+                }
+            } ?: return@launch
+
+            val upgraded = image.copy(fullUrl = resolved.first, originalUrl = resolved.second)
+            updateTabState(tab) { prev ->
+                val updatedItems = prev.result.items.map { existing ->
+                    if (existing.id == image.id && existing.source == image.source) upgraded else existing
+                }
+                prev.copy(result = prev.result.copy(items = updatedItems))
+            }
+        }
     }
 
     fun openManualSearch() {
         val cur = state.value
-        val prefill = when (cur.selectedTab) {
+        val tab = cur.selectedTab
+        val defaultMode = when (tab) {
+            ExtraSourceTab.DANBOORU, ExtraSourceTab.YANDERE -> ManualSearchMode.SERIES_TAG
+            else -> ManualSearchMode.MANGA_NAME
+        }
+        val prefill = when (tab) {
             ExtraSourceTab.DANBOORU -> {
                 cur.override?.danbooruTag ?: cur.tabs[ExtraSourceTab.DANBOORU]?.result?.matchedTag
             }
             ExtraSourceTab.YANDERE -> {
                 cur.override?.yandereTag ?: cur.tabs[ExtraSourceTab.YANDERE]?.result?.matchedTag
             }
+            ExtraSourceTab.PIXIV -> {
+                cur.override?.pixivQuery ?: cur.identity?.japanese?.ifBlank { cur.identity.romaji }
+            }
             ExtraSourceTab.ZEROCHAN -> cur.override?.zerochanQuery ?: cur.identity?.romaji
             ExtraSourceTab.COVERS -> cur.override?.manualQuery ?: cur.manga?.title
         }.orEmpty()
 
+        val altChips = buildAlternativeTitleChips(cur.manga, cur.identity)
+
         state.update {
             it.copy(
                 showManualSearch = true,
-                manualSearchState = ManualSearchState(query = prefill),
+                manualSearchState = ManualSearchState(
+                    query = prefill,
+                    mode = defaultMode,
+                    alternativeTitles = altChips,
+                ),
             )
+        }
+        if (prefill.length >= 2) {
+            updateManualSearchQuery(prefill, defaultMode)
         }
     }
 
@@ -211,12 +295,12 @@ class MangaExtrasViewModel(
         state.update { it.copy(showManualSearch = false) }
     }
 
-    fun updateManualSearchQuery(query: String, artistMode: Boolean) {
+    fun updateManualSearchQuery(query: String, mode: ManualSearchMode) {
         state.update {
             it.copy(
                 manualSearchState = it.manualSearchState.copy(
                     query = query,
-                    artistMode = artistMode,
+                    mode = mode,
                 ),
             )
         }
@@ -239,22 +323,30 @@ class MangaExtrasViewModel(
             state.update { it.copy(manualSearchState = it.manualSearchState.copy(isSearching = true)) }
             val tab = state.value.selectedTab
             val settings = state.value.settings
-            val suggestions = when (tab) {
-                ExtraSourceTab.DANBOORU -> withContext(Dispatchers.IO) {
-                    danbooruProvider.autocompleteTags(trimmed, artistMode, settings)
+            val artistMode = mode == ManualSearchMode.ARTIST_TAG
+
+            val suggestions = if (mode != ManualSearchMode.MANGA_NAME) {
+                when (tab) {
+                    ExtraSourceTab.DANBOORU -> withContext(Dispatchers.IO) {
+                        danbooruProvider.autocompleteTags(trimmed, artistMode, settings)
+                    }
+                    ExtraSourceTab.YANDERE -> withContext(Dispatchers.IO) {
+                        yandereProvider.autocompleteTags(trimmed, artistMode)
+                    }
+                    else -> emptyList()
                 }
-                ExtraSourceTab.YANDERE -> withContext(Dispatchers.IO) {
-                    yandereProvider.autocompleteTags(trimmed, artistMode)
-                }
-                else -> emptyList()
+            } else {
+                emptyList()
             }
-            val mdCandidates = if (tab == ExtraSourceTab.COVERS || tab == ExtraSourceTab.ZEROCHAN) {
+
+            val mdCandidates = if (mode == ManualSearchMode.MANGA_NAME) {
                 withContext(Dispatchers.IO) {
                     titleResolver.searchMangaDexCandidates(trimmed)
                 }
             } else {
                 emptyList()
             }
+
             state.update {
                 it.copy(
                     manualSearchState = it.manualSearchState.copy(
@@ -282,6 +374,7 @@ class MangaExtrasViewModel(
                     resolvedYandereTag = cleanTag to 0
                     prev.copy(yandereTag = cleanTag)
                 }
+                ExtraSourceTab.PIXIV -> prev.copy(pixivQuery = cleanTag)
                 ExtraSourceTab.ZEROCHAN -> prev.copy(zerochanQuery = cleanTag)
                 ExtraSourceTab.COVERS -> prev.copy(manualQuery = cleanTag, mangaDexId = null)
             }
@@ -298,7 +391,14 @@ class MangaExtrasViewModel(
     fun applyManualMangaDex(candidate: MangaDexSearchCandidate) {
         viewModelScope.launch {
             val prev = state.value.override ?: MangaExtraOverride()
-            val updated = prev.copy(mangaDexId = candidate.id, manualQuery = candidate.title)
+            val updated = prev.copy(
+                mangaDexId = candidate.id,
+                manualQuery = candidate.title,
+                danbooruTag = null,
+                yandereTag = null,
+                pixivQuery = null,
+                zerochanQuery = null,
+            )
             store.saveOverride(mangaId, updated)
             resolvedDanbooruTag = null
             resolvedYandereTag = null
@@ -341,10 +441,11 @@ class MangaExtrasViewModel(
     fun saveSettings(newSettings: ExtrasSettings) {
         viewModelScope.launch {
             store.saveSettings(newSettings)
-            val fallbackTab = if (!newSettings.enableZerochan && state.value.selectedTab == ExtraSourceTab.ZEROCHAN) {
-                ExtraSourceTab.COVERS
-            } else {
+            val enabled = newSettings.enabledTabs()
+            val fallbackTab = if (state.value.selectedTab in enabled) {
                 state.value.selectedTab
+            } else {
+                enabled.first()
             }
             state.update {
                 it.copy(
@@ -357,43 +458,47 @@ class MangaExtrasViewModel(
         }
     }
 
-    fun clearCache() {
+    fun clearCache(context: Context) {
         viewModelScope.launch {
-            store.clearMemoryCache()
+            store.clearIdentityCache()
             httpClient.clearHttpCache()
             resolvedDanbooruTag = null
             resolvedYandereTag = null
             state.update { it.copy(tabs = emptyMap(), showSettings = false) }
-            snackbarHostState.showSnackbar("Extras cache cleared")
+            snackbarHostState.showSnackbar(
+                context.stringResource(MR.strings.krold_extras_cache_cleared),
+                withDismissAction = true,
+            )
             reResolveIdentityAndReload()
         }
     }
 
-    fun saveImage(image: ExtraImage) {
-        if (image.isThumbOnlyInApp) {
-            viewModelScope.launch {
-                snackbarHostState.showSnackbar("Open in browser to download full resolution from Zerochan")
-            }
-            return
-        }
+    fun saveImage(context: Context, image: ExtraImage) {
         viewModelScope.launch {
             state.update { it.copy(isViewerActionBusy = true) }
             try {
+                val resolvedImage = ensureBestUrls(image)
                 val mangaTitle = state.value.manga?.title.orEmpty().ifBlank { "Manga" }
-                val bytes = withContext(Dispatchers.IO) { httpClient.downloadBytes(image.originalUrl) }
+                val bytes = withContext(Dispatchers.IO) { httpClient.downloadBytes(resolvedImage.originalUrl) }
                 withContext(Dispatchers.IO) {
                     imageSaver.save(
                         Image.Page(
                             inputStream = { ByteArrayInputStream(bytes) },
-                            name = "${mangaTitle}_${image.source.name.lowercase()}_${image.id}",
+                            name = "${mangaTitle}_${resolvedImage.source.name.lowercase()}_${resolvedImage.id}",
                             location = Location.Pictures.create("Extras"),
                         ),
                     )
                 }
-                snackbarHostState.showSnackbar("Saved to Pictures / Extras")
+                snackbarHostState.showSnackbar(
+                    context.stringResource(MR.strings.krold_extras_saved_to_pictures),
+                    withDismissAction = true,
+                )
             } catch (e: Throwable) {
                 logcat(LogPriority.ERROR, e)
-                snackbarHostState.showSnackbar("Error saving image")
+                snackbarHostState.showSnackbar(
+                    context.stringResource(MR.strings.krold_extras_error_saving),
+                    withDismissAction = true,
+                )
             } finally {
                 state.update { it.copy(isViewerActionBusy = false) }
             }
@@ -404,13 +509,14 @@ class MangaExtrasViewModel(
         viewModelScope.launch {
             state.update { it.copy(isViewerActionBusy = true) }
             try {
+                val resolvedImage = ensureBestUrls(image)
                 val mangaTitle = state.value.manga?.title.orEmpty().ifBlank { "Manga" }
-                val bytes = withContext(Dispatchers.IO) { httpClient.downloadBytes(image.fullUrl) }
+                val bytes = withContext(Dispatchers.IO) { httpClient.downloadBytes(resolvedImage.fullUrl) }
                 val uri = withContext(Dispatchers.IO) {
                     imageSaver.save(
                         Image.Page(
                             inputStream = { ByteArrayInputStream(bytes) },
-                            name = "${mangaTitle}_${image.id}",
+                            name = "${mangaTitle}_${resolvedImage.id}",
                             location = Location.Cache,
                         ),
                     )
@@ -420,25 +526,32 @@ class MangaExtrasViewModel(
                 }
             } catch (e: Throwable) {
                 logcat(LogPriority.ERROR, e)
-                snackbarHostState.showSnackbar("Error sharing image")
+                snackbarHostState.showSnackbar(
+                    context.stringResource(MR.strings.krold_extras_error_sharing),
+                    withDismissAction = true,
+                )
             } finally {
                 state.update { it.copy(isViewerActionBusy = false) }
             }
         }
     }
 
-    fun setAsCover(image: ExtraImage) {
+    fun setAsCover(context: Context, image: ExtraImage) {
         val manga = state.value.manga ?: return
         if (!manga.favorite) {
             viewModelScope.launch {
-                snackbarHostState.showSnackbar("Add this manga to your library first to set a custom cover")
+                snackbarHostState.showSnackbar(
+                    context.stringResource(MR.strings.krold_extras_add_to_library_first),
+                    withDismissAction = true,
+                )
             }
             return
         }
         viewModelScope.launch {
             state.update { it.copy(isViewerActionBusy = true) }
             try {
-                val bytes = withContext(Dispatchers.IO) { httpClient.downloadBytes(image.fullUrl) }
+                val resolvedImage = ensureBestUrls(image)
+                val bytes = withContext(Dispatchers.IO) { httpClient.downloadBytes(resolvedImage.fullUrl) }
                 withContext(Dispatchers.IO) {
                     manga.editCover(
                         coverManager = coverManager,
@@ -447,14 +560,28 @@ class MangaExtrasViewModel(
                         coverCache = coverCache,
                     )
                 }
-                snackbarHostState.showSnackbar("Cover updated")
+                snackbarHostState.showSnackbar(
+                    context.stringResource(MR.strings.krold_extras_cover_updated),
+                    withDismissAction = true,
+                )
             } catch (e: Throwable) {
                 logcat(LogPriority.ERROR, e)
-                snackbarHostState.showSnackbar("Error updating cover")
+                snackbarHostState.showSnackbar(
+                    context.stringResource(MR.strings.krold_extras_error_updating_cover),
+                    withDismissAction = true,
+                )
             } finally {
                 state.update { it.copy(isViewerActionBusy = false) }
             }
         }
+    }
+
+    fun googleImagesSearchUrl(): String {
+        val id = state.value.identity
+        val title = id?.romaji?.takeIf { it.isNotBlank() }
+            ?: id?.english?.takeIf { it.isNotBlank() }
+            ?: state.value.manga?.title.orEmpty()
+        return "https://www.google.com/search?tbm=isch&q=${URLEncoder.encode(title, "UTF-8")}"
     }
 
     fun comicNatalieSearchUrl(): String {
@@ -462,8 +589,45 @@ class MangaExtrasViewModel(
         val baseTitle = id?.japanese?.takeIf { it.isNotBlank() }
             ?: id?.romaji?.takeIf { it.isNotBlank() }
             ?: state.value.manga?.title.orEmpty()
-        val query = "site:natalie.mu/comic $baseTitle 特典"
+        val query = "site:natalie.mu/comic $baseTitle"
         return "https://www.google.com/search?q=${URLEncoder.encode(query, "UTF-8")}"
+    }
+
+    private suspend fun ensureBestUrls(image: ExtraImage): ExtraImage {
+        if (image.originalUrl != image.thumbUrl) return image
+        val resolved = withContext(Dispatchers.IO) {
+            when (image.source) {
+                ExtraSourceTab.PIXIV -> pixivProvider.resolveFullUrls(image.id, state.value.settings)
+                ExtraSourceTab.ZEROCHAN -> zerochanProvider.resolveFullUrls(image.id)
+                else -> null
+            }
+        } ?: return image
+
+        val upgraded = image.copy(fullUrl = resolved.first, originalUrl = resolved.second)
+        updateTabState(image.source) { prev ->
+            val updatedItems = prev.result.items.map { existing ->
+                if (existing.id == image.id && existing.source == image.source) upgraded else existing
+            }
+            prev.copy(result = prev.result.copy(items = updatedItems))
+        }
+        return upgraded
+    }
+
+    private fun buildAlternativeTitleChips(manga: Manga?, identity: ResolvedIdentity?): List<String> {
+        val out = linkedSetOf<String>()
+        if (identity != null) {
+            if (identity.romaji.isNotBlank()) out.add(identity.romaji)
+            if (identity.english.isNotBlank()) out.add(identity.english)
+            if (identity.japanese.isNotBlank()) out.add(identity.japanese)
+            identity.altTitles.filter { it.isNotBlank() && it.length <= 75 }.take(8).forEach { out.add(it) }
+        }
+        if (manga != null) {
+            val clean = TitleCleaner.cleanTitle(manga.title, manga.author)
+            if (clean.isNotBlank()) out.add(clean)
+            manga.altTitles.filter { it.isNotBlank() && it.length <= 75 }.take(5).forEach { out.add(it) }
+            TitleCleaner.cleanAuthor(manga.author)?.let { out.add(it) }
+        }
+        return out.take(12).toList()
     }
 
     private fun reResolveIdentityAndReload() {
@@ -480,7 +644,7 @@ class MangaExtrasViewModel(
 
     private fun loadTabIfNeeded(tab: ExtraSourceTab, force: Boolean) {
         val cur = state.value
-        val filterKey = "${cur.contentType}|${cur.ratingFilter}|${cur.sortOrder}|${cur.override}|${cur.settings}"
+        val filterKey = "${cur.filters.cacheKeyFor(tab)}|${cur.override}|${cur.settings}"
         val existing = cur.tabs[tab]
         if (!force && existing != null && existing.loadedKey == filterKey && !existing.isLoading) {
             return
@@ -509,14 +673,19 @@ class MangaExtrasViewModel(
         val identity = cur.identity ?: ResolvedIdentity()
         val override = cur.override
         val settings = cur.settings
-        val titleList = identity.candidateTitles(
-            TitleCleaner.cleanTitle(override?.manualQuery ?: manga.title, manga.author),
-        )
+        val filters = cur.filters
+        val cleanOrig = TitleCleaner.cleanTitle(override?.manualQuery ?: manga.title, manga.author)
+        val titleList = identity.candidateTitles(cleanOrig)
+        val pixivTitles = identity.pixivCandidateTitles(cleanOrig)
         val booruCandidates = TitleCleaner.buildBooruCandidates(titleList)
 
         return withContext(Dispatchers.IO) {
             when (tab) {
-                ExtraSourceTab.COVERS -> mangaDexCovers.fetchCovers(identity.mangaDexId)
+                ExtraSourceTab.COVERS -> mangaDexCovers.fetchCovers(
+                    mangaDexId = identity.mangaDexId,
+                    displayTitle = identity.displayTitle(cleanOrig),
+                    localeFilter = filters.coverLocale,
+                )
 
                 ExtraSourceTab.DANBOORU -> {
                     val resolved = resolvedDanbooruTag
@@ -524,16 +693,18 @@ class MangaExtrasViewModel(
                             ?.also { resolvedDanbooruTag = it }
                     if (resolved == null) {
                         ExtraPageResult(
-                            note = "No Danbooru tag matched automatically. Use Search to pick a series or artist tag.",
+                            noteRes = MR.strings.krold_extras_note_danbooru_no_tag,
                         )
                     } else {
                         danbooruProvider.fetchPosts(
                             tag = resolved.first,
                             totalTagPosts = resolved.second.takeIf { it > 0 },
                             page = page,
-                            contentType = cur.contentType,
-                            ratingFilter = cur.ratingFilter,
-                            sortOrder = cur.sortOrder,
+                            contentType = filters.contentType,
+                            ratingFilter = filters.ratingFilter,
+                            sortOrder = filters.sortOrder,
+                            staticOnly = filters.danbooruStaticOnly,
+                            officialSubtype = filters.danbooruOfficialSubtype,
                             settings = settings,
                         )
                     }
@@ -548,24 +719,39 @@ class MangaExtrasViewModel(
                         )?.also { resolvedYandereTag = it }
                     if (resolved == null) {
                         ExtraPageResult(
-                            note = "No Yande.re tag matched automatically. Use Search to pick a series or artist tag.",
+                            noteRes = MR.strings.krold_extras_note_yandere_no_tag,
                         )
                     } else {
                         yandereProvider.fetchPosts(
                             tag = resolved.first,
                             totalTagPosts = resolved.second.takeIf { it > 0 },
                             page = page,
-                            ratingFilter = cur.ratingFilter,
-                            sortOrder = cur.sortOrder,
+                            ratingFilter = filters.ratingFilter,
+                            sortOrder = filters.sortOrder,
+                            orientation = filters.orientation,
+                            hdOnly = filters.yandereHdOnly,
                         )
                     }
                 }
+
+                ExtraSourceTab.PIXIV -> pixivProvider.fetchPosts(
+                    candidateTitles = pixivTitles,
+                    overrideQuery = override?.pixivQuery,
+                    page = page,
+                    ratingFilter = filters.ratingFilter,
+                    workType = filters.pixivWorkType,
+                    sortOrder = filters.pixivSortOrder,
+                    settings = settings,
+                )
 
                 ExtraSourceTab.ZEROCHAN -> zerochanProvider.fetchPosts(
                     candidateTitles = titleList,
                     overrideQuery = override?.zerochanQuery,
                     page = page,
-                    contentType = cur.contentType,
+                    contentType = filters.contentType,
+                    sortOrder = filters.sortOrder,
+                    orientation = filters.orientation,
+                    sizeFilter = filters.zerochanSize,
                 )
             }
         }
@@ -591,8 +777,9 @@ class MangaExtrasViewModel(
     @Immutable
     data class ManualSearchState(
         val query: String = "",
-        val artistMode: Boolean = false,
+        val mode: ManualSearchMode = ManualSearchMode.MANGA_NAME,
         val isSearching: Boolean = false,
+        val alternativeTitles: List<String> = emptyList(),
         val tagSuggestions: List<TagSuggestion> = emptyList(),
         val mangaDexCandidates: List<MangaDexSearchCandidate> = emptyList(),
     )
@@ -606,22 +793,16 @@ class MangaExtrasViewModel(
         val override: MangaExtraOverride? = null,
         val settings: ExtrasSettings = ExtrasSettings(),
         val selectedTab: ExtraSourceTab = ExtraSourceTab.COVERS,
-        val contentType: ExtraContentType = ExtraContentType.OFFICIAL,
-        val ratingFilter: ExtraRatingFilter = ExtraRatingFilter.ALL,
-        val sortOrder: ExtraSortOrder = ExtraSortOrder.RECENT,
+        val filters: ExtrasFilterState = ExtrasFilterState(),
         val tabs: Map<ExtraSourceTab, TabState> = emptyMap(),
-        val viewerImage: ExtraImage? = null,
+        val viewerIndex: Int? = null,
         val isViewerActionBusy: Boolean = false,
+        val showFilterSheet: Boolean = false,
         val showManualSearch: Boolean = false,
         val manualSearchState: ManualSearchState = ManualSearchState(),
         val showSettings: Boolean = false,
     ) {
         val visibleTabs: List<ExtraSourceTab>
-            get() = buildList {
-                add(ExtraSourceTab.COVERS)
-                add(ExtraSourceTab.DANBOORU)
-                add(ExtraSourceTab.YANDERE)
-                if (settings.enableZerochan) add(ExtraSourceTab.ZEROCHAN)
-            }
+            get() = settings.enabledTabs()
     }
 }

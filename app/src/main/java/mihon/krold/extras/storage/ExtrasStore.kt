@@ -9,10 +9,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import mihon.krold.extras.model.CachedIdentityEntry
 import mihon.krold.extras.model.ExtrasSettings
 import mihon.krold.extras.model.MangaExtraOverride
 import mihon.krold.extras.model.ResolvedIdentity
 import java.io.File
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 
 @Inject
 @SingleIn(AppScope::class)
@@ -30,10 +33,11 @@ class ExtrasStore(
     private val dir: File by lazy { File(context.filesDir, "krold_extras").apply { mkdirs() } }
     private val overridesFile: File by lazy { File(dir, "overrides.json") }
     private val settingsFile: File by lazy { File(dir, "settings.json") }
+    private val identityCacheFile: File by lazy { File(dir, "identity_cache.json") }
 
     private var overridesCache: MutableMap<Long, MangaExtraOverride>? = null
     private var settingsCache: ExtrasSettings? = null
-    private val identityCache = LinkedHashMap<Long, ResolvedIdentity>()
+    private var identityCache: MutableMap<Long, CachedIdentityEntry>? = null
 
     suspend fun getOverride(mangaId: Long): MangaExtraOverride? = mutex.withLock {
         loadOverridesLocked()[mangaId]
@@ -42,7 +46,7 @@ class ExtrasStore(
     suspend fun saveOverride(mangaId: Long, override: MangaExtraOverride) = mutex.withLock {
         val map = loadOverridesLocked()
         map[mangaId] = override
-        identityCache.remove(mangaId)
+        removeCachedIdentityLocked(mangaId)
         writeAtomic(overridesFile, json.encodeToString(map))
     }
 
@@ -51,7 +55,7 @@ class ExtrasStore(
         if (map.remove(mangaId) != null) {
             writeAtomic(overridesFile, json.encodeToString(map))
         }
-        identityCache.remove(mangaId)
+        removeCachedIdentityLocked(mangaId)
     }
 
     suspend fun getSettings(): ExtrasSettings = mutex.withLock {
@@ -64,19 +68,42 @@ class ExtrasStore(
     }
 
     suspend fun getCachedIdentity(mangaId: Long): ResolvedIdentity? = mutex.withLock {
-        identityCache[mangaId]
+        val map = loadIdentityCacheLocked()
+        val entry = map[mangaId] ?: return@withLock null
+        val ageMs = Clock.System.now().toEpochMilliseconds() - entry.cachedAtEpochMs
+        if (ageMs > IDENTITY_TTL_MS) {
+            map.remove(mangaId)
+            writeAtomic(identityCacheFile, json.encodeToString(map))
+            return@withLock null
+        }
+        entry.identity
     }
 
     suspend fun putCachedIdentity(mangaId: Long, identity: ResolvedIdentity) = mutex.withLock {
-        if (identityCache.size >= 100) {
-            val oldest = identityCache.keys.firstOrNull()
-            if (oldest != null) identityCache.remove(oldest)
+        val map = loadIdentityCacheLocked()
+        if (map.size >= MAX_CACHED_IDENTITIES) {
+            val oldestKey = map.entries.minByOrNull { it.value.cachedAtEpochMs }?.key
+            if (oldestKey != null) map.remove(oldestKey)
         }
-        identityCache[mangaId] = identity
+        map[mangaId] = CachedIdentityEntry(
+            identity = identity,
+            cachedAtEpochMs = Clock.System.now().toEpochMilliseconds(),
+        )
+        writeAtomic(identityCacheFile, json.encodeToString(map))
     }
 
-    suspend fun clearMemoryCache() = mutex.withLock {
-        identityCache.clear()
+    suspend fun clearIdentityCache() = mutex.withLock {
+        identityCache = mutableMapOf()
+        withContext(Dispatchers.IO) {
+            runCatching { identityCacheFile.delete() }
+        }
+    }
+
+    private suspend fun removeCachedIdentityLocked(mangaId: Long) {
+        val map = loadIdentityCacheLocked()
+        if (map.remove(mangaId) != null) {
+            writeAtomic(identityCacheFile, json.encodeToString(map))
+        }
     }
 
     private suspend fun loadOverridesLocked(): MutableMap<Long, MangaExtraOverride> {
@@ -91,6 +118,21 @@ class ExtrasStore(
             }
         }
         overridesCache = loaded
+        return loaded
+    }
+
+    private suspend fun loadIdentityCacheLocked(): MutableMap<Long, CachedIdentityEntry> {
+        identityCache?.let { return it }
+        val loaded = withContext(Dispatchers.IO) {
+            if (!identityCacheFile.exists()) {
+                mutableMapOf()
+            } else {
+                runCatching {
+                    json.decodeFromString<Map<Long, CachedIdentityEntry>>(identityCacheFile.readText()).toMutableMap()
+                }.getOrDefault(mutableMapOf())
+            }
+        }
+        identityCache = loaded
         return loaded
     }
 
@@ -116,5 +158,10 @@ class ExtrasStore(
                 tmp.delete()
             }
         }
+    }
+
+    companion object {
+        private val IDENTITY_TTL_MS = 7.days.inWholeMilliseconds
+        private const val MAX_CACHED_IDENTITIES = 300
     }
 }
