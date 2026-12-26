@@ -1,0 +1,334 @@
+name: Sync Upstream Mihon Releases
+
+on:
+  schedule:
+    # Daily at 08:00 UTC (03:00 America/Lima)
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+    inputs:
+      target_tag:
+        description: 'Specific upstream tag to sync (leave empty for latest mihonapp/mihon release)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Test merge & build without pushing main or publishing a Release'
+        type: boolean
+        required: false
+        default: false
+      test_email:
+        description: 'Send a quick test alert email via SMTP and exit without syncing'
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: sync-upstream-mihon
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  sync:
+    if: github.repository != 'mihonapp/mihon'
+    name: Check & Sync Upstream Release
+    runs-on: 'ubuntu-26.04'
+
+    steps:
+      - name: Send test SMTP alert email
+        if: inputs.test_email == true
+        env:
+          REPO_NAME: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import smtplib
+          from email.message import EmailMessage
+
+          to_addr = os.environ.get("ALERT_EMAIL", "").strip()
+          user = os.environ.get("SMTP_USERNAME", "").strip()
+          password = "".join(os.environ.get("SMTP_PASSWORD", "").split())
+          host = os.environ.get("SMTP_HOST", "").strip() or "smtp.gmail.com"
+          port = int(os.environ.get("SMTP_PORT", "").strip() or "587")
+
+          if not (to_addr and user and password):
+              missing = [k for k, v in [("ALERT_EMAIL", to_addr), ("SMTP_USERNAME", user), ("SMTP_PASSWORD", password)] if not v]
+              raise SystemExit(f"Missing required secrets: {', '.join(missing)}")
+
+          msg = EmailMessage()
+          msg["Subject"] = "[Mihon Krold] Prueba de alertas por correo exitosa"
+          msg["From"] = user
+          msg["To"] = to_addr
+          msg.set_content(
+              "Esta es una prueba de verificación de GitHub Actions para Mihon Krold.\n\n"
+              "Si recibiste este mensaje, el sistema de alertas automáticas está funcionando correctamente.\n"
+              "Cuando salga una nueva versión de Mihon oficial y exista un conflicto de merge o fallo de compilación,\n"
+              "recibirás un aviso aquí junto con el Issue en GitHub.\n\n"
+              f"Repositorio: {os.environ['REPO_NAME']}\n"
+              f"Ejecución: {os.environ['RUN_URL']}\n"
+          )
+
+          with smtplib.SMTP(host, port, timeout=20) as server:
+              server.ehlo()
+              server.starttls()
+              server.login(user, password)
+              server.send_message(msg)
+          print("Test alert email sent via SMTP successfully.")
+          PY
+
+      - name: Checkout fork
+        if: inputs.test_email != true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Detect latest upstream release
+        id: check
+        if: inputs.test_email != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.target_tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            UPSTREAM_TAG="$INPUT_TAG"
+            UPSTREAM_URL="https://github.com/mihonapp/mihon/releases/tag/$UPSTREAM_TAG"
+          else
+            UPSTREAM_TAG=$(gh api repos/mihonapp/mihon/releases/latest --jq '.tag_name')
+            UPSTREAM_URL=$(gh api repos/mihonapp/mihon/releases/latest --jq '.html_url')
+          fi
+
+          echo "Latest upstream release: $UPSTREAM_TAG ($UPSTREAM_URL)"
+          echo "tag=$UPSTREAM_TAG" >> "$GITHUB_OUTPUT"
+          echo "url=$UPSTREAM_URL" >> "$GITHUB_OUTPUT"
+
+          git remote add upstream https://github.com/mihonapp/mihon.git 2>/dev/null || true
+          git fetch upstream "refs/tags/$UPSTREAM_TAG:refs/tags/$UPSTREAM_TAG" --no-tags
+
+          if git merge-base --is-ancestor "refs/tags/$UPSTREAM_TAG" HEAD; then
+            echo "Already synced with $UPSTREAM_TAG. Nothing to do."
+            echo "needs_sync=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New upstream release detected: $UPSTREAM_TAG"
+            echo "needs_sync=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Attempt clean merge with upstream tag
+        id: merge
+        if: steps.check.outputs.needs_sync == 'true'
+        env:
+          UPSTREAM_TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "Mihon Krold Sync Bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          if git merge --no-edit "refs/tags/$UPSTREAM_TAG" -m "Merge upstream Mihon $UPSTREAM_TAG"; then
+            echo "Clean merge succeeded."
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+            echo "conflicts=" >> "$GITHUB_OUTPUT"
+          else
+            CONFLICTS=$(git diff --name-only --diff-filter=U | paste -sd ", " - || true)
+            echo "Merge conflict detected in: $CONFLICTS"
+            git merge --abort || true
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            echo "conflicts=$CONFLICTS" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK
+        if: steps.merge.outputs.merged == 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+
+      - name: Set up Gradle
+        if: steps.merge.outputs.merged == 'true'
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Verify format, tests, and migrations
+        id: verify
+        if: steps.merge.outputs.merged == 'true'
+        continue-on-error: true
+        run: ./gradlew spotlessCheck testDebugUnitTest verifySqlDelightMigration
+
+      - name: Decode signing keystore
+        if: steps.merge.outputs.merged == 'true' && steps.verify.outcome == 'success'
+        run: echo "$SIGNING_KEY" | base64 -d > "${{ runner.temp }}/krold.keystore"
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+
+      - name: Build signed FOSS APK
+        id: build_apk
+        if: steps.merge.outputs.merged == 'true' && steps.verify.outcome == 'success'
+        continue-on-error: true
+        run: ./gradlew assembleFoss -Pdist=foss
+        env:
+          MIHON_GITHUB_RELEASE: true
+          storeFile: ${{ runner.temp }}/krold.keystore
+          storePassword: ${{ secrets.KEY_STORE_PASSWORD }}
+          keyAlias: ${{ secrets.ALIAS }}
+          keyPassword: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Push merged main branch
+        id: push_main
+        if: >-
+          steps.merge.outputs.merged == 'true' &&
+          steps.verify.outcome == 'success' &&
+          steps.build_apk.outcome == 'success' &&
+          inputs.dry_run != true
+        continue-on-error: true
+        run: git push origin HEAD:main
+
+      - name: Publish Mihon Krold release
+        id: publish_release
+        if: >-
+          steps.push_main.outcome == 'success' &&
+          inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_TAG: ${{ steps.check.outputs.tag }}
+          UPSTREAM_URL: ${{ steps.check.outputs.url }}
+        run: |
+          set -euo pipefail
+          KROLD_TAG="${UPSTREAM_TAG}-krold"
+
+          cp app/build/outputs/apk/foss/app-universal-foss.apk "mihon-krold-${UPSTREAM_TAG}-foss.apk"
+          cp app/build/outputs/apk/foss/app-arm64-v8a-foss.apk "mihon-krold-arm64-v8a-${UPSTREAM_TAG}.apk"
+
+          if gh release view "$KROLD_TAG" >/dev/null 2>&1; then
+            echo "Release $KROLD_TAG already exists, skipping creation."
+            exit 0
+          fi
+
+          gh release create "$KROLD_TAG" \
+            "mihon-krold-${UPSTREAM_TAG}-foss.apk" \
+            "mihon-krold-arm64-v8a-${UPSTREAM_TAG}.apk" \
+            --title "Mihon Krold ${UPSTREAM_TAG}" \
+            --notes "Sincronización automática con Mihon oficial [${UPSTREAM_TAG}](${UPSTREAM_URL}).
+
+          Incluye todas las mejoras de **Mihon Krold** (galería Extras: Portadas MangaDex, Danbooru, Yande.re, Pixiv y Zerochan) con todos los tests y compilación verificados en CI.
+
+          - **Recomendado (actualizador interno / universal):** \`mihon-krold-${UPSTREAM_TAG}-foss.apk\`
+          - **Más liviano (teléfonos modernos ARM64):** \`mihon-krold-arm64-v8a-${UPSTREAM_TAG}.apk\`"
+
+      - name: Notify owner on merge conflict or build failure
+        if: >-
+          steps.check.outputs.needs_sync == 'true' && (
+            steps.merge.outputs.merged == 'false' ||
+            steps.verify.outcome == 'failure' ||
+            steps.build_apk.outcome == 'failure' ||
+            steps.push_main.outcome == 'failure'
+          )
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          UPSTREAM_TAG: ${{ steps.check.outputs.tag }}
+          UPSTREAM_URL: ${{ steps.check.outputs.url }}
+          MERGED: ${{ steps.merge.outputs.merged }}
+          CONFLICTS: ${{ steps.merge.outputs.conflicts }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          BUILD_OUTCOME: ${{ steps.build_apk.outcome }}
+          PUSH_OUTCOME: ${{ steps.push_main.outcome }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+        run: |
+          set -euo pipefail
+          ISSUE_TITLE="[Upstream Sync] Acción requerida para Mihon ${UPSTREAM_TAG}"
+
+          if [ "$MERGED" = "false" ]; then
+            REASON="Conflicto de merge automático con ${UPSTREAM_TAG}"
+            DETAILS="Archivos con conflicto: \`${CONFLICTS:-desconocido}\`"
+          elif [ "$VERIFY_OUTCOME" = "failure" ]; then
+            REASON="El merge fue limpio, pero fallaron los checks (spotless / tests / SQLDelight)"
+            DETAILS="Revisa el log de Gradle en el enlace del workflow."
+          elif [ "$BUILD_OUTCOME" = "failure" ]; then
+            REASON="El merge fue limpio, pero falló la compilación del APK"
+            DETAILS="Revisa el log de Gradle en el enlace del workflow."
+          else
+            REASON="El merge y build pasaron, pero GitHub rechazó el push automático (probable cambio en .github/workflows/)"
+            DETAILS="Cuando Mihon modifica archivos en \`.github/workflows/\`, GitHub exige un push manual desde local."
+          fi
+
+          EXISTING=$(gh issue list --state open --search "\"Upstream Sync\" \"${UPSTREAM_TAG}\" in:title" --json url --jq '.[0].url // empty')
+          if [ -n "$EXISTING" ]; then
+            echo "An open alert issue already exists: $EXISTING"
+            exit 0
+          fi
+
+          BODY=$(cat <<EOF
+          @${REPO_OWNER} salió una nueva versión oficial de Mihon: **[${UPSTREAM_TAG}](${UPSTREAM_URL})**, pero la sincronización automática no pudo completarse y \`main\` se mantuvo intacto.
+
+          ### Motivo
+          - **Error:** ${REASON}
+          - **Detalle:** ${DETAILS}
+          - **Log del workflow:** ${RUN_URL}
+
+          ### Cómo resolverlo rápido en local
+          \`\`\`bash
+          git fetch upstream tag ${UPSTREAM_TAG}
+          git merge ${UPSTREAM_TAG}
+          # Resolver los conflictos listados arriba, luego:
+          git commit && git push origin main
+          \`\`\`
+          EOF
+          )
+
+          ISSUE_URL=$(gh issue create \
+            --title "$ISSUE_TITLE" \
+            --assignee "$REPO_OWNER" \
+            --body "$BODY")
+          echo "Created alert issue: $ISSUE_URL"
+
+          export ISSUE_URL REASON DETAILS
+          python3 - <<'PY' || echo "Warning: optional SMTP email failed; GitHub Issue notification was still created."
+          import os
+          import smtplib
+          from email.message import EmailMessage
+
+          to_addr = os.environ.get("ALERT_EMAIL", "").strip()
+          user = os.environ.get("SMTP_USERNAME", "").strip()
+          password = "".join(os.environ.get("SMTP_PASSWORD", "").split())
+          host = os.environ.get("SMTP_HOST", "").strip() or "smtp.gmail.com"
+          port = int(os.environ.get("SMTP_PORT", "").strip() or "587")
+
+          if not (to_addr and user and password):
+              print("SMTP secrets not configured; relying on GitHub Issue email notification.")
+              raise SystemExit(0)
+
+          tag = os.environ["UPSTREAM_TAG"]
+          msg = EmailMessage()
+          msg["Subject"] = f"[Mihon Krold] Error al sincronizar Mihon {tag}"
+          msg["From"] = user
+          msg["To"] = to_addr
+          msg.set_content(
+              f"Salió Mihon {tag}, pero la sincronización automática con Mihon Krold requiere intervención manual.\n\n"
+              f"Motivo: {os.environ['REASON']}\n"
+              f"Detalle: {os.environ['DETAILS']}\n\n"
+              f"Issue en GitHub: {os.environ['ISSUE_URL']}\n"
+              f"Release oficial: {os.environ['UPSTREAM_URL']}\n"
+              f"Log del workflow: {os.environ['RUN_URL']}\n"
+          )
+
+          with smtplib.SMTP(host, port, timeout=20) as server:
+              server.ehlo()
+              server.starttls()
+              server.login(user, password)
+              server.send_message(msg)
+          print("Sent alert email via SMTP successfully.")
+          PY
+          exit 1
