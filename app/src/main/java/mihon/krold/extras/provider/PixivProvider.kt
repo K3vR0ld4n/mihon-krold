@@ -17,6 +17,7 @@ import mihon.krold.extras.model.ExtrasSettings
 import mihon.krold.extras.model.PixivSortOrder
 import mihon.krold.extras.model.PixivWorkType
 import mihon.krold.extras.network.ExtrasHttpClient
+import mihon.krold.extras.network.runSuspendCatching
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import tachiyomi.i18n.MR
 import java.net.URLEncoder
@@ -33,11 +34,15 @@ class PixivProvider(
     )
 
     suspend fun verifySession(cookie: String): SessionTestResult {
-        val clean = cookie.trim()
+        val clean = sanitizeCookieValue(cookie)
         if (clean.isBlank()) return SessionTestResult(valid = false)
         val headers = pixivHeaders(ExtrasSettings(pixivSessionCookie = clean))
-        val body = runCatching {
-            http.getString("https://www.pixiv.net/touch/ajax/user/self/status", headers)
+        val body = runSuspendCatching {
+            http.getString(
+                "https://www.pixiv.net/touch/ajax/user/self/status",
+                headers,
+                noCache = true,
+            )
         }.getOrNull() ?: return SessionTestResult(valid = false)
         val root = runCatching { http.json.parseToJsonElement(body).jsonObject }.getOrNull()
             ?: return SessionTestResult(valid = false)
@@ -102,7 +107,7 @@ class PixivProvider(
                     .build()
                     .toString()
 
-                val body = runCatching { http.getString(url, headers) }.getOrNull() ?: continue
+                val body = runSuspendCatching { http.getString(url, headers) }.getOrNull() ?: continue
                 val parsed = parseSearchResponse(body, effectiveRating) ?: continue
                 if (parsed.items.isNotEmpty()) {
                     val noteRes = if (isNsfwFilter && !settings.hasPixivSession) {
@@ -137,8 +142,10 @@ class PixivProvider(
         illustId: String,
         settings: ExtrasSettings,
     ): Pair<String, String>? {
-        val url = "https://www.pixiv.net/ajax/illust/$illustId"
-        val body = runCatching { http.getString(url, pixivHeaders(settings)) }.getOrNull() ?: return null
+        val cleanId = illustId.trim()
+        if (cleanId.isBlank() || !cleanId.all { it.isDigit() }) return null
+        val url = "https://www.pixiv.net/ajax/illust/$cleanId"
+        val body = runSuspendCatching { http.getString(url, pixivHeaders(settings)) }.getOrNull() ?: return null
         val root = runCatching { http.json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
         val urls = root["body"]?.jsonObject?.get("urls")?.jsonObject ?: return null
         val regular = urls["regular"]?.jsonPrimitive?.contentOrNull
@@ -154,9 +161,11 @@ class PixivProvider(
             "User-Agent" to ExtrasHttpClient.PIXIV_USER_AGENT,
         )
         if (settings.hasPixivSession) {
-            val raw = settings.pixivSessionCookie.trim()
-            val cookie = if (raw.contains("PHPSESSID=")) raw else "PHPSESSID=$raw"
-            map["Cookie"] = cookie
+            val clean = sanitizeCookieValue(settings.pixivSessionCookie)
+            if (clean.isNotBlank()) {
+                val cookie = if (clean.contains("PHPSESSID=")) clean else "PHPSESSID=$clean"
+                map["Cookie"] = cookie
+            }
         }
         return map
     }
@@ -205,4 +214,10 @@ class PixivProvider(
         val total: Int,
         val items: List<ExtraImage>,
     )
+
+    companion object {
+        fun sanitizeCookieValue(raw: String): String {
+            return raw.trim().filter { ch -> ch in '\u0020'..'\u007E' }
+        }
+    }
 }

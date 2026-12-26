@@ -27,6 +27,7 @@ import eu.kanade.tachiyomi.util.editCover
 import eu.kanade.tachiyomi.util.storage.DiskUtil
 import eu.kanade.tachiyomi.util.system.startActivityOrToast
 import eu.kanade.tachiyomi.util.system.toShareIntent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +50,7 @@ import mihon.krold.extras.model.ManualSearchMode
 import mihon.krold.extras.model.ResolvedIdentity
 import mihon.krold.extras.model.TagSuggestion
 import mihon.krold.extras.network.ExtrasHttpClient
+import mihon.krold.extras.network.runSuspendCatching
 import mihon.krold.extras.provider.DanbooruProvider
 import mihon.krold.extras.provider.MangaDexCoversProvider
 import mihon.krold.extras.provider.PixivProvider
@@ -95,13 +97,16 @@ class MangaExtrasViewModel(
     val state: StateFlow<UiState>
         field = MutableStateFlow(UiState())
 
+    private var identityJob: Job? = null
     private var activeLoadJob: Job? = null
+    private var loadMoreJob: Job? = null
     private var autocompleteJob: Job? = null
+    private var credentialVerifyJob: Job? = null
     private var resolvedDanbooruTag: Pair<String, Int>? = null
     private var resolvedYandereTag: Pair<String, Int>? = null
 
     init {
-        viewModelScope.launch {
+        identityJob = viewModelScope.launch {
             val manga = getManga.await(mangaId)
             if (manga == null) {
                 state.update { it.copy(mangaMissing = true, isInitializing = false) }
@@ -144,7 +149,7 @@ class MangaExtrasViewModel(
     }
 
     fun selectTab(tab: ExtraSourceTab) {
-        state.update { it.copy(selectedTab = tab, selectedIds = emptySet()) }
+        state.update { it.copy(selectedTab = tab, selectedIds = emptySet(), viewerInitialIndex = null) }
         loadTabIfNeeded(tab, force = false)
     }
 
@@ -191,7 +196,13 @@ class MangaExtrasViewModel(
     }
 
     fun refreshActiveTab() {
-        state.update { it.copy(selectedIds = emptySet()) }
+        state.update {
+            it.copy(
+                selectedIds = emptySet(),
+                viewerInitialIndex = null,
+                failedResolveIds = emptySet(),
+            )
+        }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
@@ -244,14 +255,17 @@ class MangaExtrasViewModel(
             var savedCount = 0
             try {
                 selected.forEachIndexed { idx, img ->
-                    runCatching {
+                    runSuspendCatching {
                         val resolved = ensureBestUrls(img)
                         val bytes = downloadValidImageBytes(resolved, preferOriginal = true)
+                        val safeName = DiskUtil.buildValidFilename(
+                            "${mangaTitle}_${resolved.source.name.lowercase()}_${resolved.id}",
+                        )
                         withContext(Dispatchers.IO) {
                             imageSaver.save(
                                 Image.Page(
                                     inputStream = { ByteArrayInputStream(bytes) },
-                                    name = "${mangaTitle}_${resolved.source.name.lowercase()}_${resolved.id}",
+                                    name = safeName,
                                     location = Location.Pictures.create("Gallery"),
                                 ),
                             )
@@ -296,14 +310,17 @@ class MangaExtrasViewModel(
             val uris = mutableListOf<Uri>()
             try {
                 selected.forEachIndexed { idx, img ->
-                    runCatching {
+                    runSuspendCatching {
                         val resolved = ensureBestUrls(img)
                         val bytes = downloadValidImageBytes(resolved, preferOriginal = false)
+                        val safeName = DiskUtil.buildValidFilename(
+                            "${mangaTitle}_${resolved.source.name.lowercase()}_${resolved.id}",
+                        )
                         val uri = withContext(Dispatchers.IO) {
                             imageSaver.save(
                                 Image.Page(
                                     inputStream = { ByteArrayInputStream(bytes) },
-                                    name = "${mangaTitle}_${resolved.source.name.lowercase()}_${resolved.id}",
+                                    name = safeName,
                                     location = Location.Cache,
                                 ),
                             )
@@ -351,9 +368,11 @@ class MangaExtrasViewModel(
         if (tab == ExtraSourceTab.COVERS) return
 
         val startPage = tabState.page + 1
+        val expectedKey = tabState.loadedKey
         updateTabState(tab) { it.copy(isLoadingMore = true) }
 
-        viewModelScope.launch {
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
             var pageToFetch = startPage
             var collected = emptyList<ExtraImage>()
             var hasMore = false
@@ -375,6 +394,7 @@ class MangaExtrasViewModel(
             }
 
             updateTabState(tab) { prev ->
+                if (prev.loadedKey != expectedKey) return@updateTabState prev
                 val merged = (prev.result.items + collected).distinctBy { it.id }
                 val madeProgress = merged.size > prev.result.items.size
                 prev.copy(
@@ -649,6 +669,8 @@ class MangaExtrasViewModel(
     }
 
     fun testDanbooruCredentials(context: Context, username: String, apiKey: String) {
+        val trimmedUser = username.trim()
+        val trimmedKey = apiKey.trim()
         viewModelScope.launch {
             state.update {
                 it.copy(
@@ -660,7 +682,7 @@ class MangaExtrasViewModel(
                 )
             }
             val res = withContext(Dispatchers.IO) {
-                danbooruProvider.verifyCredentials(username, apiKey)
+                danbooruProvider.verifyCredentials(trimmedUser, trimmedKey)
             }
             val msg = if (res.valid) {
                 context.stringResource(
@@ -679,6 +701,8 @@ class MangaExtrasViewModel(
                         danbooruValid = res.valid,
                         danbooruMessage = msg,
                         detectedDanbooruTagLimit = if (res.valid) res.tagLimit else 2,
+                        testedDanbooruUser = trimmedUser,
+                        testedDanbooruKey = trimmedKey,
                     ),
                 )
             }
@@ -719,59 +743,91 @@ class MangaExtrasViewModel(
     }
 
     fun saveSettings(newSettings: ExtrasSettings) {
+        val prevSettings = state.value.settings
+        val authTest = state.value.authTestState
+        val credsChanged = newSettings.danbooruUsername != prevSettings.danbooruUsername ||
+            newSettings.danbooruApiKey != prevSettings.danbooruApiKey
+        val testedSameCreds = authTest.danbooruValid == true &&
+            authTest.testedDanbooruUser == newSettings.danbooruUsername &&
+            authTest.testedDanbooruKey == newSettings.danbooruApiKey
+        val initialTagLimit = when {
+            !newSettings.hasDanbooruCredentials -> 2
+            testedSameCreds -> authTest.detectedDanbooruTagLimit
+            credsChanged -> 2
+            else -> newSettings.danbooruTagLimit
+        }
+        val finalSettings = newSettings.copy(danbooruTagLimit = initialTagLimit)
+        val enabled = finalSettings.enabledTabs()
+        val fallbackTab = if (state.value.selectedTab in enabled) {
+            state.value.selectedTab
+        } else {
+            enabled.first()
+        }
+        val updatedFilters = if (finalSettings.defaultRatingFilter != prevSettings.defaultRatingFilter) {
+            state.value.filters.copy(ratingFilter = finalSettings.defaultRatingFilter)
+        } else {
+            state.value.filters
+        }
+
+        // Dismiss immediately to prevent double-taps; persist and refresh asynchronously.
+        state.update {
+            it.copy(
+                settings = finalSettings,
+                selectedTab = fallbackTab,
+                filters = updatedFilters,
+                showSettings = false,
+                authTestState = AuthTestUiState(),
+            )
+        }
+
+        credentialVerifyJob?.cancel()
         viewModelScope.launch {
-            val prevSettings = state.value.settings
-            val credsChanged = newSettings.danbooruUsername != prevSettings.danbooruUsername ||
-                newSettings.danbooruApiKey != prevSettings.danbooruApiKey
-            val resolvedTagLimit = when {
-                !newSettings.hasDanbooruCredentials -> 2
-                state.value.authTestState.danbooruValid == true -> {
-                    state.value.authTestState.detectedDanbooruTagLimit
+            store.saveSettings(finalSettings)
+            loadTabIfNeeded(fallbackTab, force = true)
+        }
+
+        if (credsChanged && finalSettings.hasDanbooruCredentials && !testedSameCreds) {
+            credentialVerifyJob = viewModelScope.launch {
+                val check = withContext(Dispatchers.IO) {
+                    danbooruProvider.verifyCredentials(
+                        finalSettings.danbooruUsername,
+                        finalSettings.danbooruApiKey,
+                    )
                 }
-                credsChanged -> {
-                    withContext(Dispatchers.IO) {
-                        val check = danbooruProvider.verifyCredentials(
-                            newSettings.danbooruUsername,
-                            newSettings.danbooruApiKey,
-                        )
-                        if (check.valid) check.tagLimit else 2
+                if (check.valid && check.tagLimit != finalSettings.danbooruTagLimit) {
+                    val cur = state.value.settings
+                    if (cur.danbooruUsername == finalSettings.danbooruUsername &&
+                        cur.danbooruApiKey == finalSettings.danbooruApiKey
+                    ) {
+                        val upgraded = cur.copy(danbooruTagLimit = check.tagLimit)
+                        store.saveSettings(upgraded)
+                        state.update { it.copy(settings = upgraded) }
+                        if (state.value.selectedTab == ExtraSourceTab.DANBOORU) {
+                            loadTabIfNeeded(ExtraSourceTab.DANBOORU, force = true)
+                        }
                     }
                 }
-                else -> newSettings.danbooruTagLimit
             }
-            val finalSettings = newSettings.copy(danbooruTagLimit = resolvedTagLimit)
-            store.saveSettings(finalSettings)
-            val enabled = finalSettings.enabledTabs()
-            val fallbackTab = if (state.value.selectedTab in enabled) {
-                state.value.selectedTab
-            } else {
-                enabled.first()
-            }
-            val updatedFilters = if (finalSettings.defaultRatingFilter != prevSettings.defaultRatingFilter) {
-                state.value.filters.copy(ratingFilter = finalSettings.defaultRatingFilter)
-            } else {
-                state.value.filters
-            }
-            state.update {
-                it.copy(
-                    settings = finalSettings,
-                    selectedTab = fallbackTab,
-                    filters = updatedFilters,
-                    showSettings = false,
-                    authTestState = AuthTestUiState(),
-                )
-            }
-            loadTabIfNeeded(fallbackTab, force = true)
         }
     }
 
     fun clearCache(context: Context) {
+        credentialVerifyJob?.cancel()
+        loadMoreJob?.cancel()
         viewModelScope.launch {
             store.clearIdentityCache()
             httpClient.clearHttpCache()
             resolvedDanbooruTag = null
             resolvedYandereTag = null
-            state.update { it.copy(tabs = emptyMap(), showSettings = false) }
+            state.update {
+                it.copy(
+                    tabs = emptyMap(),
+                    showSettings = false,
+                    viewerInitialIndex = null,
+                    resolvingIds = emptySet(),
+                    failedResolveIds = emptySet(),
+                )
+            }
             snackbarHostState.showSnackbar(
                 context.stringResource(MR.strings.krold_extras_cache_cleared),
                 withDismissAction = true,
@@ -788,12 +844,15 @@ class MangaExtrasViewModel(
                 val mangaTitle = DiskUtil.buildValidFilename(
                     state.value.manga?.title.orEmpty().ifBlank { "Manga" },
                 ).take(80)
+                val safeName = DiskUtil.buildValidFilename(
+                    "${mangaTitle}_${resolvedImage.source.name.lowercase()}_${resolvedImage.id}",
+                )
                 val bytes = downloadValidImageBytes(resolvedImage, preferOriginal = true)
                 withContext(Dispatchers.IO) {
                     imageSaver.save(
                         Image.Page(
                             inputStream = { ByteArrayInputStream(bytes) },
-                            name = "${mangaTitle}_${resolvedImage.source.name.lowercase()}_${resolvedImage.id}",
+                            name = safeName,
                             location = Location.Pictures.create("Gallery"),
                         ),
                     )
@@ -802,6 +861,8 @@ class MangaExtrasViewModel(
                     context.stringResource(MR.strings.krold_extras_saved_to_pictures),
                     withDismissAction = true,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 logcat(LogPriority.ERROR, e)
                 snackbarHostState.showSnackbar(
@@ -822,12 +883,13 @@ class MangaExtrasViewModel(
                 val mangaTitle = DiskUtil.buildValidFilename(
                     state.value.manga?.title.orEmpty().ifBlank { "Manga" },
                 ).take(80)
+                val safeName = DiskUtil.buildValidFilename("${mangaTitle}_${resolvedImage.id}")
                 val bytes = downloadValidImageBytes(resolvedImage, preferOriginal = false)
                 val uri = withContext(Dispatchers.IO) {
                     imageSaver.save(
                         Image.Page(
                             inputStream = { ByteArrayInputStream(bytes) },
-                            name = "${mangaTitle}_${resolvedImage.id}",
+                            name = safeName,
                             location = Location.Cache,
                         ),
                     )
@@ -835,6 +897,8 @@ class MangaExtrasViewModel(
                 withContext(Dispatchers.Main) {
                     context.startActivityOrToast(uri.toShareIntent(context))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 logcat(LogPriority.ERROR, e)
                 snackbarHostState.showSnackbar(
@@ -875,6 +939,8 @@ class MangaExtrasViewModel(
                     context.stringResource(MR.strings.krold_extras_cover_updated),
                     withDismissAction = true,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 logcat(LogPriority.ERROR, e)
                 snackbarHostState.showSnackbar(
@@ -899,7 +965,7 @@ class MangaExtrasViewModel(
 
         var lastError: Throwable? = null
         for (url in candidates) {
-            val bytes = runCatching { httpClient.downloadBytes(url) }
+            val bytes = runSuspendCatching { httpClient.downloadBytes(url) }
                 .onFailure { lastError = it }
                 .getOrNull() ?: continue
 
@@ -975,8 +1041,17 @@ class MangaExtrasViewModel(
 
     private fun reResolveIdentityAndReload() {
         val manga = state.value.manga ?: return
-        viewModelScope.launch {
-            state.update { it.copy(isInitializing = true) }
+        identityJob?.cancel()
+        activeLoadJob?.cancel()
+        loadMoreJob?.cancel()
+        identityJob = viewModelScope.launch {
+            state.update {
+                it.copy(
+                    isInitializing = true,
+                    viewerInitialIndex = null,
+                    failedResolveIds = emptySet(),
+                )
+            }
             val identity = withContext(Dispatchers.IO) {
                 titleResolver.resolve(manga, state.value.override)
             }.also { store.putCachedIdentity(mangaId, it) }
@@ -987,13 +1062,14 @@ class MangaExtrasViewModel(
 
     private fun loadTabIfNeeded(tab: ExtraSourceTab, force: Boolean) {
         val cur = state.value
-        val filterKey = "${cur.filters.cacheKeyFor(tab)}|${cur.override}|${cur.settings}"
+        val filterKey = "${cur.filters.cacheKeyFor(tab)}|${cur.override}|${cur.settings.authCacheKeyFor(tab)}"
         val existing = cur.tabs[tab]
         if (!force && existing != null && existing.loadedKey == filterKey && !existing.isLoading) {
             return
         }
 
         activeLoadJob?.cancel()
+        loadMoreJob?.cancel()
         updateTabState(tab) { it.copy(isLoading = true, isLoadingMore = false, page = 1) }
 
         activeLoadJob = viewModelScope.launch {
@@ -1133,6 +1209,8 @@ class MangaExtrasViewModel(
         val danbooruValid: Boolean? = null,
         val danbooruMessage: String? = null,
         val detectedDanbooruTagLimit: Int = 2,
+        val testedDanbooruUser: String = "",
+        val testedDanbooruKey: String = "",
         val isTestingPixiv: Boolean = false,
         val pixivValid: Boolean? = null,
         val pixivMessage: String? = null,

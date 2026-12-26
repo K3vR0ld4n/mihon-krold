@@ -8,23 +8,37 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import eu.kanade.tachiyomi.data.coil.ImageDecoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
+import okhttp3.CacheControl
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.time.Duration.Companion.seconds
+
+inline fun <T> runSuspendCatching(block: () -> T): Result<T> {
+    return try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
+}
 
 @Inject
 @SingleIn(AppScope::class)
@@ -74,6 +88,25 @@ class ExtrasHttpClient(
                 }
                 chain.proceed(builder.build())
             }
+            .addNetworkInterceptor { chain ->
+                // Never forward credentials across unexpected redirects or non-HTTPS hops.
+                val req = chain.request()
+                val url = req.url
+                val host = url.host.lowercase()
+                val dropAuth = req.header("Authorization") != null &&
+                    (!url.isHttps || host != DANBOORU_HOST)
+                val dropCookie = req.header("Cookie") != null &&
+                    (!url.isHttps || (host != PIXIV_HOST && !host.endsWith(".$PIXIV_HOST")))
+                if (!dropAuth && !dropCookie) {
+                    chain.proceed(req)
+                } else {
+                    val sanitized = req.newBuilder().apply {
+                        if (dropAuth) removeHeader("Authorization")
+                        if (dropCookie) removeHeader("Cookie")
+                    }.build()
+                    chain.proceed(sanitized)
+                }
+            }
             .build()
     }
 
@@ -97,10 +130,17 @@ class ExtrasHttpClient(
         url: String,
         headers: Map<String, String> = emptyMap(),
         allowNonSuccessBody: Boolean = false,
+        noCache: Boolean = false,
     ): String? {
+        val hasSensitiveHeader = headers.keys.any {
+            it.equals("Authorization", ignoreCase = true) || it.equals("Cookie", ignoreCase = true)
+        }
         val builder = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
+        if (noCache || hasSensitiveHeader) {
+            builder.cacheControl(NO_STORE_CACHE_CONTROL)
+        }
         headers.forEach { (k, v) -> builder.header(k, v) }
         return execute(builder.build()).use { response ->
             if (!response.isSuccessful && !allowNonSuccessBody) return@use null
@@ -125,12 +165,33 @@ class ExtrasHttpClient(
     }
 
     suspend fun downloadBytes(url: String): ByteArray {
-        val req = Request.Builder().url(url).build()
+        val parsed = url.toHttpUrlOrNull() ?: throw IOException("Invalid image URL")
+        val req = Request.Builder().url(parsed).build()
         return execute(req).use { response ->
             if (!response.isSuccessful) {
                 throw IOException("HTTP ${response.code} downloading image")
             }
-            response.body.bytes()
+            val declaredLength = response.body.contentLength()
+            if (declaredLength > MAX_IMAGE_DOWNLOAD_BYTES) {
+                throw IOException("Image exceeds maximum download size ($declaredLength bytes)")
+            }
+            val out = ByteArrayOutputStream(
+                declaredLength.takeIf { it in 1..MAX_IMAGE_DOWNLOAD_BYTES }?.toInt() ?: 32 * 1024,
+            )
+            val buffer = ByteArray(16 * 1024)
+            var total = 0L
+            response.body.byteStream().use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    total += read
+                    if (total > MAX_IMAGE_DOWNLOAD_BYTES) {
+                        throw IOException("Image exceeds maximum download size")
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+            out.toByteArray()
         }
     }
 
@@ -171,6 +232,10 @@ class ExtrasHttpClient(
         const val PIXIV_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        private const val DANBOORU_HOST = "danbooru.donmai.us"
+        private const val PIXIV_HOST = "pixiv.net"
+        private const val MAX_IMAGE_DOWNLOAD_BYTES = 40L * 1024 * 1024
+        private val NO_STORE_CACHE_CONTROL = CacheControl.Builder().noCache().noStore().build()
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

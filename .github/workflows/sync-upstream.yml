@@ -97,6 +97,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAG: ${{ inputs.target_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
           if [ -n "$INPUT_TAG" ]; then
@@ -128,7 +129,7 @@ jobs:
           PY
           )
 
-          if [ "$IS_NEWER" != "true" ] || gh release view "$KROLD_TAG" >/dev/null 2>&1; then
+          if [ "$IS_NEWER" != "true" ] || ( [ "$DRY_RUN" != "true" ] && gh release view "$KROLD_TAG" >/dev/null 2>&1 ); then
             echo "Already at or ahead of $UPSTREAM_TAG (fork=$CURRENT_VERSION). Nothing to do."
             echo "needs_sync=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -171,6 +172,45 @@ jobs:
             git merge --abort || true
             echo "merged=false" >> "$GITHUB_OUTPUT"
             echo "conflicts=$CONFLICTS" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Align versionName with upstream tag if needed
+        if: steps.merge.outputs.merged == 'true'
+        env:
+          UPSTREAM_TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 - "$UPSTREAM_TAG" <<'PY'
+          import pathlib, re, sys
+
+          tag = sys.argv[1].strip()
+          target_ver = tag.lstrip("vV")
+          gradle_path = pathlib.Path("app/build.gradle.kts")
+          text = gradle_path.read_text(encoding="utf-8")
+
+          m_name = re.search(r'(versionName\s*=\s*")([^"]+)(")', text)
+          m_code = re.search(r'(versionCode\s*=\s*)(\d+)', text)
+          if not m_name or not m_code:
+              raise SystemExit("Could not find versionName/versionCode in app/build.gradle.kts")
+
+          def parse(v):
+              nums = re.findall(r'\d+', v)
+              return tuple(int(x) for x in nums[:3]) if nums else (0, 0, 0)
+
+          cur_ver = m_name.group(2)
+          if parse(cur_ver) < parse(target_ver):
+              new_code = int(m_code.group(2)) + 1
+              text = text[:m_code.start()] + f"{m_code.group(1)}{new_code}" + text[m_code.end():]
+              m_name = re.search(r'(versionName\s*=\s*")([^"]+)(")', text)
+              text = text[:m_name.start()] + f"{m_name.group(1)}{target_ver}{m_name.group(3)}" + text[m_name.end():]
+              gradle_path.write_text(text, encoding="utf-8")
+              print(f"Bumped versionName {cur_ver} -> {target_ver} (versionCode -> {new_code})")
+          else:
+              print(f"versionName {cur_ver} already matches or exceeds {target_ver}.")
+          PY
+          if ! git diff --quiet app/build.gradle.kts; then
+            git add app/build.gradle.kts
+            git commit -m "Align versionName with upstream Mihon ${UPSTREAM_TAG}"
           fi
 
       - name: Set up JDK

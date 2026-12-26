@@ -16,6 +16,7 @@ import mihon.krold.extras.model.ExtraSortOrder
 import mihon.krold.extras.model.ExtraSourceTab
 import mihon.krold.extras.model.TagSuggestion
 import mihon.krold.extras.network.ExtrasHttpClient
+import mihon.krold.extras.network.runSuspendCatching
 import mihon.krold.extras.resolver.TitleCleaner
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import tachiyomi.i18n.MR
@@ -48,7 +49,7 @@ class YandereProvider(
                 .addQueryParameter("limit", "6")
                 .build()
                 .toString()
-            val tags = parseTagList(runCatching { http.getString(url) }.getOrNull())
+            val tags = parseTagList(runSuspendCatching { http.getString(url) }.getOrNull())
             val exact = tags.firstOrNull { it.name.equals(cand, ignoreCase = true) && it.count > 0 }
             if (exact != null) return exact.name to exact.count
 
@@ -97,7 +98,7 @@ class YandereProvider(
             .build()
             .toString()
 
-        val body = runCatching { http.getString(url) }.getOrNull()
+        val body = runSuspendCatching { http.getString(url) }.getOrNull()
             ?: return ExtraPageResult(
                 matchedTag = tag,
                 totalPosts = totalTagPosts,
@@ -177,7 +178,7 @@ class YandereProvider(
             .addQueryParameter("limit", "12")
             .build()
             .toString()
-        return parseTagList(runCatching { http.getString(url) }.getOrNull(), artistMode)
+        return parseTagList(runSuspendCatching { http.getString(url) }.getOrNull(), artistMode)
             .filter { it.count > 0 }
     }
 

@@ -97,7 +97,7 @@ fun ExtraImageViewerDialog(
         pageCount = { items.size },
     )
     var isCurrentPageZoomed by remember { mutableStateOf(false) }
-    var showCoverConfirm by remember { mutableStateOf(false) }
+    var coverConfirmTarget by remember { mutableStateOf<ExtraImage?>(null) }
 
     LaunchedEffect(pagerState.settledPage) {
         isCurrentPageZoomed = false
@@ -184,7 +184,7 @@ fun ExtraImageViewerDialog(
                                             AppBar.Action(
                                                 title = stringResource(MR.strings.krold_extras_set_cover),
                                                 icon = MaterialSymbols.Rounded.Image,
-                                                onClick = { showCoverConfirm = true },
+                                                onClick = { coverConfirmTarget = currentImage },
                                             ),
                                         )
                                     }
@@ -228,9 +228,10 @@ fun ExtraImageViewerDialog(
             }
         }
 
-        if (showCoverConfirm) {
+        val targetForCover = coverConfirmTarget
+        if (targetForCover != null) {
             AlertDialog(
-                onDismissRequest = { showCoverConfirm = false },
+                onDismissRequest = { coverConfirmTarget = null },
                 title = { Text(stringResource(MR.strings.krold_extras_set_cover_confirm_title)) },
                 text = {
                     Text(
@@ -240,15 +241,15 @@ fun ExtraImageViewerDialog(
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            showCoverConfirm = false
-                            onSetCoverClick(currentImage)
+                            coverConfirmTarget = null
+                            onSetCoverClick(targetForCover)
                         },
                     ) {
                         Text(stringResource(MR.strings.krold_extras_set_cover))
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showCoverConfirm = false }) {
+                    TextButton(onClick = { coverConfirmTarget = null }) {
                         Text(stringResource(MR.strings.action_cancel))
                     }
                 },
@@ -324,7 +325,12 @@ private fun ZoomableExtraPage(
                             val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
                             scale = nextScale
                             offset = if (nextScale > 1.02f) {
-                                Offset(offset.x + panChange.x, offset.y + panChange.y)
+                                val maxX = (((nextScale - 1f) * size.width) / 2f).coerceAtLeast(0f)
+                                val maxY = (((nextScale - 1f) * size.height) / 2f).coerceAtLeast(0f)
+                                Offset(
+                                    x = (offset.x + panChange.x).coerceIn(-maxX, maxX),
+                                    y = (offset.y + panChange.y).coerceIn(-maxY, maxY),
+                                )
                             } else {
                                 Offset.Zero
                             }

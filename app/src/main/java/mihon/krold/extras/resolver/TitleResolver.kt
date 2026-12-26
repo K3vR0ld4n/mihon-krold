@@ -14,6 +14,7 @@ import mihon.krold.extras.model.MangaDexSearchCandidate
 import mihon.krold.extras.model.MangaExtraOverride
 import mihon.krold.extras.model.ResolvedIdentity
 import mihon.krold.extras.network.ExtrasHttpClient
+import mihon.krold.extras.network.runSuspendCatching
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import tachiyomi.domain.manga.model.Manga
 
@@ -99,7 +100,7 @@ class TitleResolver(
             .addQueryParameter("order[followedCount]", "desc")
             .build()
             .toString()
-        val body = runCatching { http.getString(url) }.getOrNull() ?: return emptyList()
+        val body = runSuspendCatching { http.getString(url) }.getOrNull() ?: return emptyList()
         val root = runCatching { http.json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return emptyList()
         val data = root["data"] as? JsonArray ?: return emptyList()
 
@@ -122,8 +123,9 @@ class TitleResolver(
     }
 
     private suspend fun fetchMangaDexById(uuid: String): ResolvedIdentity? {
-        val url = "https://api.mangadex.org/manga/$uuid?includes[]=author&includes[]=artist"
-        val body = runCatching { http.getString(url) }.getOrNull() ?: return null
+        val validUuid = TitleCleaner.extractMangaDexUuid(uuid) ?: return null
+        val url = "https://api.mangadex.org/manga/$validUuid?includes[]=author&includes[]=artist"
+        val body = runSuspendCatching { http.getString(url) }.getOrNull() ?: return null
         val root = runCatching { http.json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
         val data = root["data"] as? JsonObject ?: return null
         return parseMangaDexItem(data)
@@ -144,7 +146,7 @@ class TitleResolver(
                 .addQueryParameter("order[followedCount]", "desc")
                 .build()
                 .toString()
-            val body = runCatching { http.getString(url) }.getOrNull() ?: continue
+            val body = runSuspendCatching { http.getString(url) }.getOrNull() ?: continue
             val root = runCatching { http.json.parseToJsonElement(body).jsonObject }.getOrNull() ?: continue
             val data = root["data"] as? JsonArray ?: continue
             if (data.isEmpty()) continue
@@ -256,7 +258,7 @@ class TitleResolver(
             query = ANILIST_QUERY,
             variables = AniListVariables(search = query),
         )
-        val body = runCatching {
+        val body = runSuspendCatching {
             http.postJson("https://graphql.anilist.co", http.json.encodeToString(reqPayload))
         }.getOrNull() ?: return null
 

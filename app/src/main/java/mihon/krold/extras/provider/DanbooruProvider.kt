@@ -18,6 +18,7 @@ import mihon.krold.extras.model.ExtraSourceTab
 import mihon.krold.extras.model.ExtrasSettings
 import mihon.krold.extras.model.TagSuggestion
 import mihon.krold.extras.network.ExtrasHttpClient
+import mihon.krold.extras.network.runSuspendCatching
 import mihon.krold.extras.resolver.TitleCleaner
 import okhttp3.Credentials
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -37,12 +38,13 @@ class DanbooruProvider(
     )
 
     suspend fun verifyCredentials(username: String, apiKey: String): AuthTestResult {
-        val u = username.trim()
-        val k = apiKey.trim()
+        val u = sanitizeHeaderPart(username)
+        val k = sanitizeHeaderPart(apiKey)
         if (u.isBlank() || k.isBlank()) return AuthTestResult(valid = false)
         val headers = mapOf("Authorization" to Credentials.basic(u, k))
-        val body = runCatching { http.getString("https://danbooru.donmai.us/profile.json", headers) }.getOrNull()
-            ?: return AuthTestResult(valid = false)
+        val body = runSuspendCatching {
+            http.getString("https://danbooru.donmai.us/profile.json", headers, noCache = true)
+        }.getOrNull() ?: return AuthTestResult(valid = false)
         val obj = runCatching { http.json.parseToJsonElement(body).jsonObject }.getOrNull()
             ?: return AuthTestResult(valid = false)
         val id = obj["id"]?.jsonPrimitive?.intOrNull ?: return AuthTestResult(valid = false)
@@ -215,7 +217,7 @@ class DanbooruProvider(
             .toString()
 
         val authHdrs = authHeaders(settings)
-        val body = runCatching { http.getString(url, authHdrs) }.getOrNull()
+        val body = runSuspendCatching { http.getString(url, authHdrs) }.getOrNull()
             ?: if (authHdrs.isNotEmpty()) {
                 // Retry unauthenticated with 2-tag limit if stored credentials failed (e.g. revoked key).
                 val fallbackUrl = "https://danbooru.donmai.us/posts.json".toHttpUrl().newBuilder()
@@ -224,7 +226,7 @@ class DanbooruProvider(
                     .addQueryParameter("limit", limit.toString())
                     .build()
                     .toString()
-                runCatching { http.getString(fallbackUrl) }.getOrNull()
+                runSuspendCatching { http.getString(fallbackUrl) }.getOrNull()
             } else {
                 null
             }
@@ -358,17 +360,17 @@ class DanbooruProvider(
     }
 
     private suspend fun getWithAuthFallback(url: String, headers: Map<String, String>): String? {
-        return runCatching { http.getString(url, headers) }.getOrNull()
-            ?: if (headers.isNotEmpty()) runCatching { http.getString(url) }.getOrNull() else null
+        return runSuspendCatching { http.getString(url, headers) }.getOrNull()
+            ?: if (headers.isNotEmpty()) runSuspendCatching { http.getString(url) }.getOrNull() else null
     }
 
     private fun authHeaders(settings: ExtrasSettings): Map<String, String> {
         if (!settings.hasDanbooruCredentials) return emptyMap()
+        val u = sanitizeHeaderPart(settings.danbooruUsername)
+        val k = sanitizeHeaderPart(settings.danbooruApiKey)
+        if (u.isBlank() || k.isBlank()) return emptyMap()
         return mapOf(
-            "Authorization" to Credentials.basic(
-                settings.danbooruUsername.trim(),
-                settings.danbooruApiKey.trim(),
-            ),
+            "Authorization" to Credentials.basic(u, k),
         )
     }
 
@@ -401,6 +403,10 @@ class DanbooruProvider(
     }
 
     companion object {
+        fun sanitizeHeaderPart(value: String): String {
+            return value.trim().filter { ch -> ch >= ' ' && ch != '\u007F' }
+        }
+
         private fun isDisplayableImageUrl(url: String): Boolean {
             val lower = url.lowercase().substringBefore('?')
             return !lower.endsWith(".mp4") && !lower.endsWith(".webm") && !lower.endsWith(".zip")

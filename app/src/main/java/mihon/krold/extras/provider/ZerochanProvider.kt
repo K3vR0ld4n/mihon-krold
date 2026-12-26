@@ -16,6 +16,7 @@ import mihon.krold.extras.model.ExtraSortOrder
 import mihon.krold.extras.model.ExtraSourceTab
 import mihon.krold.extras.model.ZerochanSizeFilter
 import mihon.krold.extras.network.ExtrasHttpClient
+import mihon.krold.extras.network.runSuspendCatching
 import mihon.krold.extras.resolver.TitleCleaner
 import tachiyomi.i18n.MR
 import java.net.URLEncoder
@@ -66,7 +67,7 @@ class ZerochanProvider(
             val url = "https://www.zerochan.net/$tagPath?json&l=24&p=$page&s=$sortParam$dimSuffix&strict"
             val browseUrl = "https://www.zerochan.net/$tagPath?s=$sortParam$dimSuffix"
 
-            val body = runCatching {
+            val body = runSuspendCatching {
                 http.getString(url, allowNonSuccessBody = true)
             }.getOrNull() ?: continue
             val jsonSlice = extractZerochanJsonObject(body) ?: continue
@@ -133,8 +134,10 @@ class ZerochanProvider(
      * Requires a desktop User-Agent (handled by ExtrasHttpClient for zerochan.net).
      */
     suspend fun resolveFullUrls(postId: String): Pair<String, String>? {
-        val url = "https://www.zerochan.net/$postId?json"
-        val body = runCatching { http.getString(url) }.getOrNull() ?: return null
+        val cleanId = postId.trim()
+        if (cleanId.isBlank() || !cleanId.all { it.isDigit() }) return null
+        val url = "https://www.zerochan.net/$cleanId?json"
+        val body = runSuspendCatching { http.getString(url) }.getOrNull() ?: return null
         val root = runCatching { http.json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
         val full = root["full"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
         val large = root["large"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }

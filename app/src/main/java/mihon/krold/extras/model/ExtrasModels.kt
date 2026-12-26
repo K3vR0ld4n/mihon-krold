@@ -309,6 +309,20 @@ data class ExtrasSettings(
     val hasPixivSession: Boolean
         get() = pixivSessionCookie.isNotBlank()
 
+    fun authCacheKeyFor(tab: ExtraSourceTab): String = when (tab) {
+        ExtraSourceTab.DANBOORU -> {
+            if (hasDanbooruCredentials) {
+                "db:${danbooruUsername.hashCode()}:${danbooruApiKey.hashCode()}:$effectiveDanbooruTagLimit"
+            } else {
+                "db:anon"
+            }
+        }
+        ExtraSourceTab.PIXIV -> {
+            if (hasPixivSession) "px:${pixivSessionCookie.hashCode()}" else "px:anon"
+        }
+        else -> "none"
+    }
+
     fun enabledTabs(): List<ExtraSourceTab> {
         val list = buildList {
             if (enableCovers) add(ExtraSourceTab.COVERS)

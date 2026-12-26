@@ -4,6 +4,7 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.doubles.shouldBeGreaterThan
 import io.kotest.matchers.doubles.shouldBeLessThan
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.CancellationException
 import mihon.krold.extras.model.CoverLocaleFilter
 import mihon.krold.extras.model.DanbooruOfficialSubtype
 import mihon.krold.extras.model.ExtraContentType
@@ -16,10 +17,14 @@ import mihon.krold.extras.model.ExtrasFilterState
 import mihon.krold.extras.model.ExtrasSettings
 import mihon.krold.extras.model.RatingBadgeTone
 import mihon.krold.extras.model.ResolvedIdentity
+import mihon.krold.extras.network.runSuspendCatching
 import mihon.krold.extras.provider.DanbooruProvider
+import mihon.krold.extras.provider.PixivProvider
 import mihon.krold.extras.provider.ZerochanProvider
 import mihon.krold.extras.resolver.TitleCleaner
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.io.IOException
 
 class ExtrasCoreTest {
 
@@ -272,5 +277,44 @@ class ExtrasCoreTest {
         )
         id.displayTitle("Fallback") shouldBe "Ore no Yubisaki de Nureru Sekai"
         id.pixivCandidateTitles("Fallback").first() shouldBe "俺の指先で濡れる世界"
+    }
+
+    @Test
+    fun `authCacheKeyFor never exposes plaintext credentials and scopes per tab`() {
+        val secretKey = "SuperSecretApiKey_98765"
+        val secretCookie = "999999_secretPixivSessionToken"
+        val settings = ExtrasSettings(
+            danbooruUsername = "krold_user",
+            danbooruApiKey = secretKey,
+            danbooruTagLimit = 6,
+            pixivSessionCookie = secretCookie,
+        )
+
+        val dbKey = settings.authCacheKeyFor(ExtraSourceTab.DANBOORU)
+        val pxKey = settings.authCacheKeyFor(ExtraSourceTab.PIXIV)
+
+        (secretKey in dbKey) shouldBe false
+        ("krold_user" in dbKey) shouldBe false
+        (secretCookie in pxKey) shouldBe false
+        settings.authCacheKeyFor(ExtraSourceTab.COVERS) shouldBe "none"
+        settings.authCacheKeyFor(ExtraSourceTab.YANDERE) shouldBe "none"
+        settings.authCacheKeyFor(ExtraSourceTab.ZEROCHAN) shouldBe "none"
+    }
+
+    @Test
+    fun `credential sanitizers strip control chars and prevent header injection`() {
+        PixivProvider.sanitizeCookieValue(" 12345_abc\r\nX-Injected: evil\u0000 ") shouldBe
+            "12345_abcX-Injected: evil"
+        PixivProvider.sanitizeCookieValue("PHPSESSID=abc_123\n") shouldBe "PHPSESSID=abc_123"
+        DanbooruProvider.sanitizeHeaderPart("  my_key\r\n ") shouldBe "my_key"
+    }
+
+    @Test
+    fun `runSuspendCatching rethrows CancellationException and wraps regular errors`() {
+        assertThrows<CancellationException> {
+            runSuspendCatching { throw CancellationException("cancelled") }
+        }
+        val failed = runSuspendCatching { throw IOException("network error") }
+        failed.isFailure shouldBe true
     }
 }

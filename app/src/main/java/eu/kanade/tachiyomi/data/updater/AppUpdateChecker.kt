@@ -44,7 +44,7 @@ val RELEASE_TAG: String by lazy {
     if (isNightlyBuildType) {
         "r${BuildConfig.COMMIT_COUNT}"
     } else {
-        "v${BuildConfig.VERSION_NAME}"
+        "v${BuildConfig.VERSION_NAME}-krold"
     }
 }
 

@@ -66,7 +66,7 @@ class ExtrasStore(
     suspend fun saveSettings(settings: ExtrasSettings) = mutex.withLock {
         val normalized = settings.copy(sfwDefaultMigrated = true)
         settingsCache = normalized
-        writeAtomic(settingsFile, json.encodeToString(normalized))
+        writeAtomic(settingsFile, json.encodeToString(normalized), restrictPermissions = true)
     }
 
     suspend fun getCachedIdentity(mangaId: Long): ResolvedIdentity? = mutex.withLock {
@@ -143,6 +143,7 @@ class ExtrasStore(
             if (!settingsFile.exists()) {
                 ExtrasSettings(sfwDefaultMigrated = true)
             } else {
+                applyOwnerOnlyPermissions(settingsFile)
                 runCatching {
                     json.decodeFromString<ExtrasSettings>(settingsFile.readText())
                 }.getOrDefault(ExtrasSettings(sfwDefaultMigrated = true))
@@ -153,22 +154,43 @@ class ExtrasStore(
                 defaultRatingFilter = ExtraRatingFilter.SFW,
                 sfwDefaultMigrated = true,
             )
-            writeAtomic(settingsFile, json.encodeToString(migrated))
+            writeAtomic(settingsFile, json.encodeToString(migrated), restrictPermissions = true)
             return migrated
         }
         return loaded
     }
 
-    private suspend fun writeAtomic(target: File, content: String) {
+    private suspend fun writeAtomic(
+        target: File,
+        content: String,
+        restrictPermissions: Boolean = false,
+    ) {
         withContext(Dispatchers.IO) {
             dir.mkdirs()
             val tmp = File(dir, "${target.name}.tmp")
+            if (restrictPermissions) {
+                tmp.createNewFile()
+                applyOwnerOnlyPermissions(tmp)
+            }
             tmp.writeText(content)
             if (!tmp.renameTo(target)) {
+                if (restrictPermissions) {
+                    target.createNewFile()
+                    applyOwnerOnlyPermissions(target)
+                }
                 target.writeText(content)
                 tmp.delete()
+            } else if (restrictPermissions) {
+                applyOwnerOnlyPermissions(target)
             }
         }
+    }
+
+    private fun applyOwnerOnlyPermissions(file: File) {
+        file.setReadable(false, false)
+        file.setReadable(true, true)
+        file.setWritable(false, false)
+        file.setWritable(true, true)
     }
 
     companion object {

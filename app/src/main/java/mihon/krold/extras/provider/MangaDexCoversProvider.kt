@@ -12,6 +12,7 @@ import mihon.krold.extras.model.ExtraImage
 import mihon.krold.extras.model.ExtraPageResult
 import mihon.krold.extras.model.ExtraSourceTab
 import mihon.krold.extras.network.ExtrasHttpClient
+import mihon.krold.extras.network.runSuspendCatching
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import tachiyomi.i18n.MR
 
@@ -26,7 +27,8 @@ class MangaDexCoversProvider(
         displayTitle: String? = null,
         localeFilter: CoverLocaleFilter = CoverLocaleFilter.ORIGINAL_JA,
     ): ExtraPageResult {
-        if (mangaDexId.isNullOrBlank()) {
+        val cleanId = mangaDexId?.trim()
+        if (cleanId.isNullOrBlank() || cleanId.contains('/') || cleanId.contains("..")) {
             return ExtraPageResult(
                 items = emptyList(),
                 noteRes = MR.strings.krold_extras_note_no_mangadex,
@@ -34,32 +36,44 @@ class MangaDexCoversProvider(
         }
 
         val url = "https://api.mangadex.org/cover".toHttpUrl().newBuilder()
-            .addQueryParameter("manga[]", mangaDexId)
+            .addQueryParameter("manga[]", cleanId)
             .addQueryParameter("limit", "100")
             .addQueryParameter("order[volume]", "asc")
             .build()
             .toString()
 
-        val body = runCatching { http.getString(url) }.getOrNull()
+        val mangaBrowseUrl = "https://mangadex.org/title".toHttpUrl().newBuilder()
+            .addPathSegment(cleanId)
+            .addQueryParameter("tab", "art")
+            .build()
+            .toString()
+
+        val body = runSuspendCatching { http.getString(url) }.getOrNull()
             ?: return ExtraPageResult(
-                browseUrl = "https://mangadex.org/title/$mangaDexId?tab=art",
+                browseUrl = mangaBrowseUrl,
                 noteRes = MR.strings.krold_extras_note_mangadex_error,
             )
 
         val root = runCatching { http.json.parseToJsonElement(body).jsonObject }.getOrNull()
-            ?: return ExtraPageResult(browseUrl = "https://mangadex.org/title/$mangaDexId?tab=art")
+            ?: return ExtraPageResult(browseUrl = mangaBrowseUrl)
         val data = root["data"] as? JsonArray ?: return ExtraPageResult(
-            browseUrl = "https://mangadex.org/title/$mangaDexId?tab=art",
+            browseUrl = mangaBrowseUrl,
         )
 
         val rawCovers = data.mapNotNull { elem ->
             val obj = elem.jsonObject
             val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
             val attrs = obj["attributes"]?.jsonObject ?: return@mapNotNull null
-            val fileName = attrs["fileName"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val fileName = attrs["fileName"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() && !it.contains('/') && !it.contains('\\') && !it.contains("..") }
+                ?: return@mapNotNull null
             val volume = attrs["volume"]?.jsonPrimitive?.contentOrNull
             val locale = attrs["locale"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val full = "https://uploads.mangadex.org/covers/$mangaDexId/$fileName"
+            val full = "https://uploads.mangadex.org/covers".toHttpUrl().newBuilder()
+                .addPathSegment(cleanId)
+                .addPathSegment(fileName)
+                .build()
+                .toString()
             val thumb = "$full.512.jpg"
             RawCover(
                 image = ExtraImage(
@@ -68,7 +82,7 @@ class MangaDexCoversProvider(
                     thumbUrl = thumb,
                     fullUrl = full,
                     originalUrl = full,
-                    postUrl = "https://mangadex.org/title/$mangaDexId?tab=art",
+                    postUrl = mangaBrowseUrl,
                     title = if (!volume.isNullOrBlank()) "Vol. $volume" else "Cover",
                     subtitle = locale.uppercase(),
                     rating = "g",
@@ -95,9 +109,9 @@ class MangaDexCoversProvider(
         return ExtraPageResult(
             items = sorted,
             hasMore = false,
-            matchedTag = displayTitle?.takeIf { it.isNotBlank() } ?: mangaDexId,
+            matchedTag = displayTitle?.takeIf { it.isNotBlank() } ?: cleanId,
             totalPosts = sorted.size,
-            browseUrl = "https://mangadex.org/title/$mangaDexId?tab=art",
+            browseUrl = mangaBrowseUrl,
             noteRes = if (sorted.isEmpty() && rawCovers.isNotEmpty()) {
                 MR.strings.krold_extras_note_covers_lang_empty
             } else {
