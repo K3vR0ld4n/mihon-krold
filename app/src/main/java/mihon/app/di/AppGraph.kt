@@ -44,6 +44,7 @@ import mihon.core.metro.IsDebugBuild
 import mihon.data.cache.ChapterCache
 import mihon.domain.extension.interactor.GetExtensionStoreCountAsFlow
 import mihon.domain.extension.repository.ExtensionStoreRepository
+import mihon.krold.sfw.SfwModePreferences
 import nl.adaptivity.xmlutil.serialization.XML
 import tachiyomi.domain.backup.service.BackupPreferences
 import tachiyomi.domain.category.interactor.GetCategories
@@ -89,6 +90,7 @@ interface AppGraph : ViewModelGraph {
     val storagePreferences: StoragePreferences
     val privacyPreferences: PrivacyPreferences
     val securityPreferences: SecurityPreferences
+    val sfwModePreferences: SfwModePreferences
     val downloadPreferences: DownloadPreferences
 
     val crashLogUtil: CrashLogUtil

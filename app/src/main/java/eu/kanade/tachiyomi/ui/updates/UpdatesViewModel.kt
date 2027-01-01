@@ -49,6 +49,7 @@ import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.minus
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
+import mihon.krold.sfw.SfwFilterEngine
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.core.common.util.lang.SubscriberGate
 import tachiyomi.core.common.util.lang.pausedWhileUnsubscribed
@@ -83,6 +84,7 @@ class UpdatesViewModel(
     private val libraryPreferences: LibraryPreferences,
     private val updatesPreferences: UpdatesPreferences,
     private val timeZoneContext: TimeZoneContext,
+    private val sfwFilterEngine: SfwFilterEngine,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -183,8 +185,14 @@ class UpdatesViewModel(
         getUpdatesItemPreferenceFlow().distinctUntilChanged { old, new ->
             old.filterDownloaded == new.filterDownloaded
         },
-    ) { updates, _, _, itemPreferences ->
-        updates
+        sfwFilterEngine.hiddenLibraryMangaIdsFlow,
+    ) { updates, _, _, itemPreferences, hiddenMangaIds ->
+        val visibleUpdates = if (hiddenMangaIds.isEmpty()) {
+            updates
+        } else {
+            updates.filterNot { it.mangaId in hiddenMangaIds }
+        }
+        visibleUpdates
             .toUpdateItems()
             .applyFilters(itemPreferences)
     }

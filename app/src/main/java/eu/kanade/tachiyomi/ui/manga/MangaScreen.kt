@@ -9,12 +9,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.core.net.toUri
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.result.LocalResultEventBus
 import androidx.navigation3.runtime.result.ResultEventBus
@@ -40,6 +42,7 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSearchEvent
 import eu.kanade.tachiyomi.ui.home.TabEvent
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.authenticate
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import eu.kanade.tachiyomi.util.system.launchOrToast
 import eu.kanade.tachiyomi.util.system.startActivityOrToast
@@ -49,6 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import mihon.app.di.appGraph
 import mihon.core.navigation.BrowseSourceRoute
 import mihon.core.navigation.CategoryRoute
 import mihon.core.navigation.GlobalSearchRoute
@@ -64,11 +68,13 @@ import mihon.core.navigation.TrackInfoDialogRoute
 import mihon.core.navigation.WebViewRoute
 import mihon.feature.migration.dialog.MigrateMangaDialog
 import mihon.presentation.core.util.isTabletUi
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.screens.LoadingScreen
+import tachiyomi.presentation.core.util.collectAsState
 
 @Composable
 fun MangaScreen(
@@ -95,6 +101,11 @@ fun MangaScreen(
 
     val successState = state as MangaViewModel.State.Success
     val isHttpSource = remember { successState.source is HttpSource }
+    val sfwPreferences = remember { context.appGraph.sfwModePreferences }
+    val sfwModeEnabled by sfwPreferences.sfwModeEnabled.collectAsState()
+    val sfwHiddenMangaIds by sfwPreferences.sfwHiddenMangaIds.collectAsState()
+    val isSfwHidden = successState.manga.id.toString() in sfwHiddenMangaIds
+    val sfwScope = rememberCoroutineScope()
 
     LaunchedEffect(successState.manga, viewModel.source) {
         if (isHttpSource) {
@@ -173,6 +184,28 @@ fun MangaScreen(
             navigator.push(MigrationConfigRoute(successState.manga.id))
         }.takeIf { successState.manga.favorite },
         onEditNotesClicked = { navigator.push(MangaNotesRoute(mangaId = successState.manga.id)) },
+        isSfwHidden = isSfwHidden,
+        onToggleSfwHiddenClicked = {
+            val idStr = successState.manga.id.toString()
+            if (!isSfwHidden) {
+                sfwPreferences.sfwHiddenMangaIds.set(sfwHiddenMangaIds + idStr)
+                context.toast(MR.strings.krold_sfw_toast_manga_hidden)
+            } else {
+                sfwScope.launch {
+                    val allowed = if (sfwModeEnabled) {
+                        (context as? FragmentActivity)?.authenticate(
+                            title = context.stringResource(MR.strings.krold_sfw_mode_auth_settings_title),
+                        ) ?: false
+                    } else {
+                        true
+                    }
+                    if (allowed) {
+                        sfwPreferences.sfwHiddenMangaIds.set(sfwPreferences.sfwHiddenMangaIds.get() - idStr)
+                        context.toast(MR.strings.krold_sfw_toast_manga_visible)
+                    }
+                }
+            }
+        },
         onMultiBookmarkClicked = viewModel::bookmarkChapters,
         onMultiMarkAsReadClicked = viewModel::markChaptersRead,
         onMarkPreviousAsReadClicked = viewModel::markPreviousChapterRead,

@@ -2,6 +2,7 @@ package eu.kanade.presentation.more.settings.screen
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -14,7 +15,9 @@ import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.isAuthenticationSupport
 import eu.kanade.tachiyomi.util.system.telemetryIncluded
 import kotlinx.serialization.Serializable
 import mihon.app.di.appGraph
+import mihon.krold.sfw.SfwModePreferences
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
@@ -31,12 +34,123 @@ data object SettingsSecurityScreen : SearchableSettings {
     override fun getPreferences(): List<Preference> {
         val context = LocalContext.current
         val securityPreferences = remember { context.appGraph.securityPreferences }
+        val sfwPreferences = remember { context.appGraph.sfwModePreferences }
+        val getCategories = remember { context.appGraph.getCategories }
         val privacyPreferences = remember { context.appGraph.privacyPreferences }
-        return buildList(2) {
+        return buildList(3) {
             add(getSecurityGroup(securityPreferences))
+            add(getSfwModeGroup(sfwPreferences, getCategories))
             if (!telemetryIncluded) return@buildList
             add(getFirebaseGroup(privacyPreferences))
         }
+    }
+
+    @Composable
+    private fun getSfwModeGroup(
+        sfwPreferences: SfwModePreferences,
+        getCategories: GetCategories,
+    ): Preference.PreferenceGroup {
+        val context = LocalContext.current
+        val authSupported = remember { context.isAuthenticationSupported() }
+        val sfwEnabled by sfwPreferences.sfwModeEnabled.collectAsState()
+        val categories by remember { getCategories.subscribe() }.collectAsState(initial = emptyList())
+        val categoryEntries = remember(categories) {
+            categories
+                .filterNot { it.isSystemCategory }
+                .associate { it.id.toString() to it.name }
+        }
+
+        return Preference.PreferenceGroup(
+            title = stringResource(MR.strings.krold_sfw_mode_group_title),
+            preferenceItems = listOf(
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = sfwPreferences.sfwModeEnabled,
+                    title = stringResource(MR.strings.krold_sfw_mode_title),
+                    subtitle = stringResource(MR.strings.krold_sfw_mode_summary),
+                    onValueChanged = { newValue ->
+                        if (newValue) {
+                            true
+                        } else {
+                            (context as FragmentActivity).authenticate(
+                                title = context.stringResource(MR.strings.krold_sfw_mode_auth_disable_title),
+                                subtitle = context.stringResource(MR.strings.krold_sfw_mode_auth_disable_subtitle),
+                            )
+                        }
+                    },
+                ),
+                Preference.PreferenceItem.MultiSelectListPreference(
+                    preference = sfwPreferences.sfwHiddenCategoryIds,
+                    entries = categoryEntries,
+                    title = stringResource(MR.strings.krold_sfw_mode_hidden_categories),
+                    visible = categoryEntries.isNotEmpty(),
+                    onValueChanged = { newValue ->
+                        val removed = sfwPreferences.sfwHiddenCategoryIds.get() - newValue
+                        if (sfwEnabled && removed.isNotEmpty()) {
+                            (context as FragmentActivity).authenticate(
+                                title = context.stringResource(MR.strings.krold_sfw_mode_auth_settings_title),
+                            )
+                        } else {
+                            true
+                        }
+                    },
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = sfwPreferences.sfwHideNsfwSources,
+                    title = stringResource(MR.strings.krold_sfw_mode_hide_nsfw_sources),
+                    subtitle = stringResource(MR.strings.krold_sfw_mode_hide_nsfw_sources_summary),
+                    onValueChanged = { newValue ->
+                        if (sfwEnabled && !newValue) {
+                            (context as FragmentActivity).authenticate(
+                                title = context.stringResource(MR.strings.krold_sfw_mode_auth_settings_title),
+                            )
+                        } else {
+                            true
+                        }
+                    },
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = sfwPreferences.sfwHideByMetadata,
+                    title = stringResource(MR.strings.krold_sfw_mode_hide_metadata),
+                    subtitle = stringResource(MR.strings.krold_sfw_mode_hide_metadata_summary),
+                    onValueChanged = { newValue ->
+                        if (sfwEnabled && !newValue) {
+                            (context as FragmentActivity).authenticate(
+                                title = context.stringResource(MR.strings.krold_sfw_mode_auth_settings_title),
+                            )
+                        } else {
+                            true
+                        }
+                    },
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = sfwPreferences.sfwHideEcchiTags,
+                    title = stringResource(MR.strings.krold_sfw_mode_hide_ecchi),
+                    subtitle = stringResource(MR.strings.krold_sfw_mode_hide_ecchi_summary),
+                    onValueChanged = { newValue ->
+                        if (sfwEnabled && !newValue) {
+                            (context as FragmentActivity).authenticate(
+                                title = context.stringResource(MR.strings.krold_sfw_mode_auth_settings_title),
+                            )
+                        } else {
+                            true
+                        }
+                    },
+                ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = sfwPreferences.sfwShowBanner,
+                    title = stringResource(MR.strings.krold_sfw_mode_show_banner),
+                ),
+                Preference.PreferenceItem.InfoPreference(
+                    title = stringResource(
+                        if (authSupported) {
+                            MR.strings.krold_sfw_mode_info
+                        } else {
+                            MR.strings.krold_sfw_mode_info_no_lock
+                        },
+                    ),
+                ),
+            ),
+        )
     }
 
     @Composable

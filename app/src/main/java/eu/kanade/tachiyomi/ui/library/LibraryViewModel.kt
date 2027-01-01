@@ -49,6 +49,7 @@ import mihon.core.common.utils.mutate
 import mihon.core.metro.AppCoroutineScope
 import mihon.domain.library.model.search.QueryNode
 import mihon.feature.library.matches
+import mihon.krold.sfw.SfwFilterEngine
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.core.common.util.lang.SubscriberGate
@@ -101,6 +102,7 @@ class LibraryViewModel(
     private val downloadCache: DownloadCache,
     private val timeZoneContext: TimeZoneContext,
     private val trackerManager: TrackerManager,
+    private val sfwFilterEngine: SfwFilterEngine,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -153,10 +155,20 @@ class LibraryViewModel(
         getCategories.subscribe(),
         getFavoritesFlow(),
         combine(tracks, getTrackingFiltersFlow(), ::Pair),
-        getLibraryItemPreferencesFlow(),
-    ) { searchQuery, categories, favorites, (tracksMap, trackingFilters), itemPreferences ->
-        val showSystemCategory = favorites.any { it.libraryManga.categories.contains(0) }
-        val filteredFavorites = favorites
+        combine(getLibraryItemPreferencesFlow(), sfwFilterEngine.rulesFlow, ::Pair),
+    ) { searchQuery, categories, favorites, (tracksMap, trackingFilters), (itemPreferences, sfwRules) ->
+        val visibleCategories = if (sfwRules.enabled && sfwRules.hiddenCategoryIds.isNotEmpty()) {
+            categories.filterNot { it.id in sfwRules.hiddenCategoryIds }
+        } else {
+            categories
+        }
+        val sfwFilteredFavorites = if (sfwRules.enabled) {
+            favorites.filterNot { sfwFilterEngine.isHidden(it.libraryManga, sfwRules) }
+        } else {
+            favorites
+        }
+        val showSystemCategory = sfwFilteredFavorites.any { it.libraryManga.categories.contains(0) }
+        val filteredFavorites = sfwFilteredFavorites
             .applyFilters(tracksMap, trackingFilters, itemPreferences)
             .let { libraryItems ->
                 if (searchQuery.isNullOrEmpty()) {
@@ -171,7 +183,7 @@ class LibraryViewModel(
         LibraryData(
             isInitialized = true,
             showSystemCategory = showSystemCategory,
-            categories = categories,
+            categories = visibleCategories,
             favorites = filteredFavorites,
             tracksMap = tracksMap,
             loggedInTrackerIds = trackingFilters.keys,

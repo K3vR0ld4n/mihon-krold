@@ -75,6 +75,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 fun ExtrasFilterSheet(
     tab: ExtraSourceTab,
     filters: ExtrasFilterState,
+    isSfwModeLocked: Boolean = false,
     hasDanbooruCredentials: Boolean,
     hasPixivSession: Boolean,
     onApply: (ExtrasFilterState) -> Unit,
@@ -190,8 +191,10 @@ fun ExtrasFilterSheet(
 
                     FilterSectionTitle(stringResource(MR.strings.krold_extras_section_rating))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RatingChip(draft.ratingFilter, ExtraRatingFilter.ALL, MR.strings.krold_extras_rating_all) {
-                            draft = draft.copy(ratingFilter = it)
+                        if (!isSfwModeLocked) {
+                            RatingChip(draft.ratingFilter, ExtraRatingFilter.ALL, MR.strings.krold_extras_rating_all) {
+                                draft = draft.copy(ratingFilter = it)
+                            }
                         }
                         RatingChip(draft.ratingFilter, ExtraRatingFilter.SFW, MR.strings.krold_extras_rating_sfw) {
                             draft = draft.copy(ratingFilter = it)
@@ -201,19 +204,30 @@ fun ExtrasFilterSheet(
                             ExtraRatingFilter.GENERAL_ONLY,
                             MR.strings.krold_extras_rating_general,
                         ) { draft = draft.copy(ratingFilter = it) }
-                        RatingChip(
-                            draft.ratingFilter,
-                            ExtraRatingFilter.SENSITIVE_ONLY,
-                            MR.strings.krold_extras_rating_ecchi,
-                        ) { draft = draft.copy(ratingFilter = it) }
-                        RatingChip(draft.ratingFilter, ExtraRatingFilter.NSFW, MR.strings.krold_extras_rating_nsfw) {
-                            draft = draft.copy(ratingFilter = it)
+                        if (!isSfwModeLocked) {
+                            RatingChip(
+                                draft.ratingFilter,
+                                ExtraRatingFilter.SENSITIVE_ONLY,
+                                MR.strings.krold_extras_rating_ecchi,
+                            ) { draft = draft.copy(ratingFilter = it) }
+                            RatingChip(
+                                draft.ratingFilter,
+                                ExtraRatingFilter.NSFW,
+                                MR.strings.krold_extras_rating_nsfw,
+                            ) { draft = draft.copy(ratingFilter = it) }
+                            RatingChip(
+                                draft.ratingFilter,
+                                ExtraRatingFilter.EXPLICIT_ONLY,
+                                MR.strings.krold_extras_rating_explicit,
+                            ) { draft = draft.copy(ratingFilter = it) }
                         }
-                        RatingChip(
-                            draft.ratingFilter,
-                            ExtraRatingFilter.EXPLICIT_ONLY,
-                            MR.strings.krold_extras_rating_explicit,
-                        ) { draft = draft.copy(ratingFilter = it) }
+                    }
+                    if (isSfwModeLocked) {
+                        Text(
+                            text = stringResource(MR.strings.krold_sfw_gallery_locked_note),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
 
                     FilterSectionTitle(stringResource(MR.strings.krold_extras_section_sort))
@@ -246,20 +260,33 @@ fun ExtrasFilterSheet(
                 ExtraSourceTab.YANDERE -> {
                     FilterSectionTitle(stringResource(MR.strings.krold_extras_section_rating))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RatingChip(draft.ratingFilter, ExtraRatingFilter.ALL, MR.strings.krold_extras_rating_all) {
-                            draft = draft.copy(ratingFilter = it)
+                        if (!isSfwModeLocked) {
+                            RatingChip(draft.ratingFilter, ExtraRatingFilter.ALL, MR.strings.krold_extras_rating_all) {
+                                draft = draft.copy(ratingFilter = it)
+                            }
                         }
                         RatingChip(draft.ratingFilter, ExtraRatingFilter.SFW, MR.strings.krold_extras_rating_sfw) {
                             draft = draft.copy(ratingFilter = it)
                         }
-                        RatingChip(draft.ratingFilter, ExtraRatingFilter.NSFW, MR.strings.krold_extras_rating_nsfw) {
-                            draft = draft.copy(ratingFilter = it)
+                        if (!isSfwModeLocked) {
+                            RatingChip(
+                                draft.ratingFilter,
+                                ExtraRatingFilter.NSFW,
+                                MR.strings.krold_extras_rating_nsfw,
+                            ) { draft = draft.copy(ratingFilter = it) }
+                            RatingChip(
+                                draft.ratingFilter,
+                                ExtraRatingFilter.EXPLICIT_ONLY,
+                                MR.strings.krold_extras_rating_explicit,
+                            ) { draft = draft.copy(ratingFilter = it) }
                         }
-                        RatingChip(
-                            draft.ratingFilter,
-                            ExtraRatingFilter.EXPLICIT_ONLY,
-                            MR.strings.krold_extras_rating_explicit,
-                        ) { draft = draft.copy(ratingFilter = it) }
+                    }
+                    if (isSfwModeLocked) {
+                        Text(
+                            text = stringResource(MR.strings.krold_sfw_gallery_locked_note),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
 
                     FilterSectionTitle(stringResource(MR.strings.krold_extras_section_sort))
@@ -289,17 +316,29 @@ fun ExtrasFilterSheet(
                 ExtraSourceTab.PIXIV -> {
                     FilterSectionTitle(stringResource(MR.strings.krold_extras_section_rating))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RatingChip(draft.ratingFilter, ExtraRatingFilter.ALL, MR.strings.krold_extras_rating_all) {
-                            draft = draft.copy(ratingFilter = it)
+                        if (!isSfwModeLocked) {
+                            RatingChip(draft.ratingFilter, ExtraRatingFilter.ALL, MR.strings.krold_extras_rating_all) {
+                                draft = draft.copy(ratingFilter = it)
+                            }
                         }
                         RatingChip(draft.ratingFilter, ExtraRatingFilter.SFW, MR.strings.krold_extras_rating_sfw) {
                             draft = draft.copy(ratingFilter = it)
                         }
-                        RatingChip(draft.ratingFilter, ExtraRatingFilter.NSFW, MR.strings.krold_extras_rating_nsfw) {
-                            draft = draft.copy(ratingFilter = it)
+                        if (!isSfwModeLocked) {
+                            RatingChip(
+                                draft.ratingFilter,
+                                ExtraRatingFilter.NSFW,
+                                MR.strings.krold_extras_rating_nsfw,
+                            ) { draft = draft.copy(ratingFilter = it) }
                         }
                     }
-                    if (!hasPixivSession) {
+                    if (isSfwModeLocked) {
+                        Text(
+                            text = stringResource(MR.strings.krold_sfw_gallery_locked_note),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (!hasPixivSession) {
                         Text(
                             text = stringResource(MR.strings.krold_extras_pixiv_auth_desc),
                             style = MaterialTheme.typography.labelSmall,

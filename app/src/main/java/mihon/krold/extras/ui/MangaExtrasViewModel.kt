@@ -61,6 +61,7 @@ import mihon.krold.extras.provider.ZerochanProvider
 import mihon.krold.extras.resolver.TitleCleaner
 import mihon.krold.extras.resolver.TitleResolver
 import mihon.krold.extras.storage.ExtrasStore
+import mihon.krold.sfw.SfwModePreferences
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.ImageUtil
 import tachiyomi.core.common.util.system.logcat
@@ -90,6 +91,7 @@ class MangaExtrasViewModel(
     private val pixivProvider: PixivProvider,
     private val zerochanProvider: ZerochanProvider,
     private val pinterestProvider: PinterestProvider,
+    private val sfwPreferences: SfwModePreferences,
 ) : ViewModel() {
 
     val imageLoader: ImageLoader
@@ -119,6 +121,7 @@ class MangaExtrasViewModel(
             val override = store.getOverride(mangaId)
             val cachedIdentity = store.getCachedIdentity(mangaId)
             val initialTab = settings.enabledTabs().first()
+            val sfwLocked = sfwPreferences.sfwModeEnabled.get()
 
             state.update {
                 it.copy(
@@ -127,12 +130,32 @@ class MangaExtrasViewModel(
                     override = override,
                     identity = cachedIdentity,
                     selectedTab = initialTab,
+                    isSfwModeLocked = sfwLocked,
                     filters = ExtrasFilterState(
                         contentType = settings.defaultContentType,
-                        ratingFilter = settings.defaultRatingFilter,
+                        ratingFilter = coerceRatingForSfwLock(settings.defaultRatingFilter, sfwLocked),
                     ),
                     isInitializing = cachedIdentity == null,
                 )
+            }
+
+            viewModelScope.launch {
+                sfwPreferences.sfwModeEnabled.changes().collect { locked ->
+                    val prevLocked = state.value.isSfwModeLocked
+                    val coerced = coerceRatingForSfwLock(state.value.filters.ratingFilter, locked)
+                    val changedRating = coerced != state.value.filters.ratingFilter
+                    if (locked != prevLocked || changedRating) {
+                        state.update {
+                            it.copy(
+                                isSfwModeLocked = locked,
+                                filters = it.filters.copy(ratingFilter = coerced),
+                            )
+                        }
+                        if (changedRating && state.value.manga != null) {
+                            loadTabIfNeeded(state.value.selectedTab, force = true)
+                        }
+                    }
+                }
             }
 
             val identity = cachedIdentity ?: withContext(Dispatchers.IO) {
@@ -163,8 +186,9 @@ class MangaExtrasViewModel(
     }
 
     fun setRatingFilter(ratingFilter: ExtraRatingFilter) {
-        if (state.value.filters.ratingFilter == ratingFilter) return
-        state.update { it.copy(filters = it.filters.copy(ratingFilter = ratingFilter), selectedIds = emptySet()) }
+        val effective = coerceRatingForSfwLock(ratingFilter, state.value.isSfwModeLocked)
+        if (state.value.filters.ratingFilter == effective) return
+        state.update { it.copy(filters = it.filters.copy(ratingFilter = effective), selectedIds = emptySet()) }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
@@ -189,14 +213,19 @@ class MangaExtrasViewModel(
     }
 
     fun applyFilters(newFilters: ExtrasFilterState) {
-        state.update { it.copy(filters = newFilters, showFilterSheet = false, selectedIds = emptySet()) }
+        val effective = newFilters.copy(
+            ratingFilter = coerceRatingForSfwLock(newFilters.ratingFilter, state.value.isSfwModeLocked),
+        )
+        state.update { it.copy(filters = effective, showFilterSheet = false, selectedIds = emptySet()) }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
     fun resetFilters() {
         state.update {
             it.copy(
-                filters = ExtrasFilterState(ratingFilter = it.settings.defaultRatingFilter),
+                filters = ExtrasFilterState(
+                    ratingFilter = coerceRatingForSfwLock(it.settings.defaultRatingFilter, it.isSfwModeLocked),
+                ),
                 showFilterSheet = false,
                 selectedIds = emptySet(),
             )
@@ -784,7 +813,12 @@ class MangaExtrasViewModel(
             enabled.first()
         }
         val updatedFilters = if (finalSettings.defaultRatingFilter != prevSettings.defaultRatingFilter) {
-            state.value.filters.copy(ratingFilter = finalSettings.defaultRatingFilter)
+            state.value.filters.copy(
+                ratingFilter = coerceRatingForSfwLock(
+                    finalSettings.defaultRatingFilter,
+                    state.value.isSfwModeLocked,
+                ),
+            )
         } else {
             state.value.filters
         }
@@ -1219,6 +1253,18 @@ class MangaExtrasViewModel(
         }
     }
 
+    private fun coerceRatingForSfwLock(
+        rating: ExtraRatingFilter,
+        locked: Boolean,
+    ): ExtraRatingFilter {
+        if (!locked) return rating
+        return if (rating == ExtraRatingFilter.GENERAL_ONLY) {
+            ExtraRatingFilter.GENERAL_ONLY
+        } else {
+            ExtraRatingFilter.SFW
+        }
+    }
+
     private fun updateTabState(tab: ExtraSourceTab, transform: (TabState) -> TabState) {
         state.update { cur ->
             val updated = cur.tabs.toMutableMap()
@@ -1268,6 +1314,7 @@ class MangaExtrasViewModel(
         val identity: ResolvedIdentity? = null,
         val override: MangaExtraOverride? = null,
         val settings: ExtrasSettings = ExtrasSettings(),
+        val isSfwModeLocked: Boolean = false,
         val selectedTab: ExtraSourceTab = ExtraSourceTab.COVERS,
         val filters: ExtrasFilterState = ExtrasFilterState(),
         val tabs: Map<ExtraSourceTab, TabState> = emptyMap(),
