@@ -37,6 +37,8 @@ fun MangaToolbar(
     onClickRefresh: () -> Unit,
     onClickMigrate: (() -> Unit)?,
     onClickEditNotes: () -> Unit,
+    isSfwHidden: Boolean = false,
+    onClickToggleSfwHidden: (() -> Unit)? = null,
 
     // For action mode
     actionModeCounter: Int,
@@ -146,6 +148,20 @@ fun MangaToolbar(
                             onClick = onClickEditNotes,
                         ),
                     )
+                    if (onClickToggleSfwHidden != null) {
+                        add(
+                            AppBar.OverflowAction(
+                                title = stringResource(
+                                    if (isSfwHidden) {
+                                        MR.strings.krold_sfw_action_unhide_manga
+                                    } else {
+                                        MR.strings.krold_sfw_action_hide_manga
+                                    },
+                                ),
+                                onClick = onClickToggleSfwHidden,
+                            ),
+                        )
+                    }
                 },
             )
         },

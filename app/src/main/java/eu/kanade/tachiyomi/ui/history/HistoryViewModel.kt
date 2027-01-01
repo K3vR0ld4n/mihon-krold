@@ -35,6 +35,7 @@ import kotlinx.coroutines.plus
 import kotlinx.datetime.TimeZoneContext
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
+import mihon.krold.sfw.SfwFilterEngine
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.core.common.util.lang.SubscriberGate
@@ -72,6 +73,7 @@ class HistoryViewModel(
     private val updateManga: UpdateManga,
     private val sourceManager: SourceManager,
     private val timeZoneContext: TimeZoneContext,
+    private val sfwFilterEngine: SfwFilterEngine,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -87,8 +89,30 @@ class HistoryViewModel(
 
     private val history = searchQuery
         .flatMapLatest { query ->
-            getHistory.subscribe(query ?: "")
-                .distinctUntilChanged()
+            combine(
+                getHistory.subscribe(query ?: "").distinctUntilChanged(),
+                sfwFilterEngine.rulesFlow,
+                sfwFilterEngine.hiddenLibraryMangaIdsFlow,
+            ) { items, sfwRules, hiddenLibraryIds ->
+                if (!sfwRules.enabled) {
+                    items
+                } else {
+                    val hiddenSources = sfwRules.allHiddenSourceIds()
+                    val needsMetadataLookup = sfwRules.hideByMetadata || sfwRules.customHiddenTags.isNotEmpty()
+                    items.filterNot { entry ->
+                        when {
+                            entry.mangaId in hiddenLibraryIds -> true
+                            entry.mangaId in sfwRules.hiddenMangaIds -> true
+                            entry.coverData.sourceId in hiddenSources -> true
+                            needsMetadataLookup -> {
+                                val manga = getManga.await(entry.mangaId)
+                                manga != null && sfwFilterEngine.isHidden(manga, emptyList(), sfwRules)
+                            }
+                            else -> false
+                        }
+                    }
+                }
+            }
                 .catch { error ->
                     logcat(LogPriority.ERROR, error)
                     _events.send(Event.InternalError)

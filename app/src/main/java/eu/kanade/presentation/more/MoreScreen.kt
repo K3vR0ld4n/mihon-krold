@@ -18,6 +18,7 @@ import mihon.icons.materialsymbols.rounded.Info
 import mihon.icons.materialsymbols.rounded.QueryStats
 import mihon.icons.materialsymbols.rounded.Settings
 import mihon.icons.materialsymbols.rounded.Storage
+import mihon.icons.materialsymbols.rounded.VerifiedUser
 import mihon.icons.materialsymbols.roundedfilled.VolunteerActivism
 import tachiyomi.core.common.Constants
 import tachiyomi.i18n.MR
@@ -33,6 +34,8 @@ fun MoreScreen(
     onDownloadedOnlyChange: (Boolean) -> Unit,
     incognitoMode: Boolean,
     onIncognitoModeChange: (Boolean) -> Unit,
+    sfwOnly: Boolean,
+    onSfwOnlyChange: (Boolean) -> Unit,
     onClickDownloadQueue: () -> Unit,
     onClickCategories: () -> Unit,
     onClickStats: () -> Unit,
@@ -66,6 +69,15 @@ fun MoreScreen(
                     icon = MaterialSymbols.Rounded.Eyeglasses2,
                     checked = incognitoMode,
                     onCheckedChanged = onIncognitoModeChange,
+                )
+            }
+            item {
+                SwitchPreferenceWidget(
+                    title = stringResource(MR.strings.krold_sfw_mode_title),
+                    subtitle = stringResource(MR.strings.krold_sfw_mode_summary),
+                    icon = MaterialSymbols.Rounded.VerifiedUser,
+                    checked = sfwOnly,
+                    onCheckedChanged = onSfwOnlyChange,
                 )
             }
 

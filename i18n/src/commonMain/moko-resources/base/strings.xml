@@ -1221,4 +1221,27 @@
     <string name="krold_extras_pinterest_sfw_note">Pinterest only shows SFW images. Ads and videos are hidden automatically.</string>
     <string name="krold_extras_note_pinterest_error">Could not load results from Pinterest right now. Use Open in browser to view directly on Pinterest.</string>
     <string name="krold_extras_note_pinterest_empty">No images found on Pinterest for this search. Try editing the search title or switching focus to All.</string>
+    <string name="krold_sfw_mode_title">SFW only</string>
+    <string name="krold_sfw_mode_summary">Hide NSFW mangas, sources, and Gallery art</string>
+    <string name="krold_sfw_mode_group_title">SFW Mode</string>
+    <string name="krold_sfw_mode_auth_disable_title">Disable SFW only mode</string>
+    <string name="krold_sfw_mode_auth_disable_subtitle">Authenticate to show NSFW content again</string>
+    <string name="krold_sfw_mode_auth_settings_title">Modify SFW protection</string>
+    <string name="krold_sfw_mode_hidden_categories">Hidden categories in SFW mode</string>
+    <string name="krold_sfw_mode_hidden_sources">Hidden sources in SFW mode</string>
+    <string name="krold_sfw_mode_custom_tags">Custom hidden tags</string>
+    <string name="krold_sfw_mode_custom_tags_dialog_desc">Enter tags separated by commas. Mangas matching any of these tags will be hidden while SFW mode is active. Leave blank to clear.</string>
+    <string name="krold_sfw_mode_hide_nsfw_sources">Hide NSFW sources</string>
+    <string name="krold_sfw_mode_hide_nsfw_sources_summary">Hide mangas and browse entries from extensions marked as NSFW</string>
+    <string name="krold_sfw_mode_hide_metadata">Hide by NSFW rating &amp; tags</string>
+    <string name="krold_sfw_mode_hide_metadata_summary">Hide mangas with Adults rating or explicit tags (Hentai, Adult, Smut, Erotica, 18+)</string>
+    <string name="krold_sfw_mode_hide_ecchi">Also hide Ecchi &amp; Mature</string>
+    <string name="krold_sfw_mode_hide_ecchi_summary">Also filter mangas tagged as Ecchi, Suggestive, or Mature</string>
+    <string name="krold_sfw_mode_info">Enabling SFW mode hides NSFW items immediately. Disabling it or relaxing its rules requires your device PIN, pattern, password, or biometrics.</string>
+    <string name="krold_sfw_mode_info_no_lock">No device screen lock detected. Set up a PIN, pattern, or fingerprint in Android Settings to require authentication when disabling SFW mode.</string>
+    <string name="krold_sfw_action_hide_manga">Hide in SFW mode</string>
+    <string name="krold_sfw_action_unhide_manga">Show in SFW mode</string>
+    <string name="krold_sfw_toast_manga_hidden">Hidden while SFW mode is active</string>
+    <string name="krold_sfw_toast_manga_visible">Visible again in SFW mode</string>
+    <string name="krold_sfw_gallery_locked_note">SFW mode is active: NSFW filters are locked until you disable it.</string>
 </resources>

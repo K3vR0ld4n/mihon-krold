@@ -358,6 +358,7 @@ fun MangaExtrasScreen(mangaId: Long) {
                     ExtrasQuickFilterBar(
                         tab = state.selectedTab,
                         filters = state.filters,
+                        isSfwModeLocked = state.isSfwModeLocked,
                         onContentType = viewModel::setContentType,
                         onRatingFilter = viewModel::setRatingFilter,
                         onCoverLocale = viewModel::setCoverLocale,
@@ -461,6 +462,7 @@ fun MangaExtrasScreen(mangaId: Long) {
         ExtrasFilterSheet(
             tab = state.selectedTab,
             filters = state.filters,
+            isSfwModeLocked = state.isSfwModeLocked,
             hasDanbooruCredentials = state.settings.effectiveDanbooruTagLimit > 2,
             hasPixivSession = state.settings.hasPixivSession,
             onApply = viewModel::applyFilters,
@@ -500,6 +502,7 @@ fun MangaExtrasScreen(mangaId: Long) {
 private fun ExtrasQuickFilterBar(
     tab: ExtraSourceTab,
     filters: ExtrasFilterState,
+    isSfwModeLocked: Boolean,
     onContentType: (ExtraContentType) -> Unit,
     onRatingFilter: (ExtraRatingFilter) -> Unit,
     onCoverLocale: (CoverLocaleFilter) -> Unit,
@@ -562,11 +565,11 @@ private fun ExtrasQuickFilterBar(
                     label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
                 )
                 VerticalDivider(modifier = Modifier.height(FilterChipDefaults.Height))
-                QuickRatingChips(filters.ratingFilter, onRatingFilter)
+                QuickRatingChips(filters.ratingFilter, isSfwModeLocked, onRatingFilter)
             }
 
             ExtraSourceTab.YANDERE, ExtraSourceTab.PIXIV -> {
-                QuickRatingChips(filters.ratingFilter, onRatingFilter)
+                QuickRatingChips(filters.ratingFilter, isSfwModeLocked, onRatingFilter)
             }
 
             ExtraSourceTab.ZEROCHAN -> {
@@ -606,23 +609,28 @@ private fun ExtrasQuickFilterBar(
 @Composable
 private fun QuickRatingChips(
     ratingFilter: ExtraRatingFilter,
+    isSfwModeLocked: Boolean,
     onRatingFilter: (ExtraRatingFilter) -> Unit,
 ) {
+    if (!isSfwModeLocked) {
+        FilterChip(
+            selected = ratingFilter == ExtraRatingFilter.ALL,
+            onClick = { onRatingFilter(ExtraRatingFilter.ALL) },
+            label = { Text(stringResource(MR.strings.krold_extras_rating_all)) },
+        )
+    }
     FilterChip(
-        selected = ratingFilter == ExtraRatingFilter.ALL,
-        onClick = { onRatingFilter(ExtraRatingFilter.ALL) },
-        label = { Text(stringResource(MR.strings.krold_extras_rating_all)) },
-    )
-    FilterChip(
-        selected = ratingFilter == ExtraRatingFilter.SFW,
+        selected = ratingFilter == ExtraRatingFilter.SFW || isSfwModeLocked,
         onClick = { onRatingFilter(ExtraRatingFilter.SFW) },
         label = { Text(stringResource(MR.strings.krold_extras_rating_sfw)) },
     )
-    FilterChip(
-        selected = ratingFilter == ExtraRatingFilter.NSFW,
-        onClick = { onRatingFilter(ExtraRatingFilter.NSFW) },
-        label = { Text(stringResource(MR.strings.krold_extras_rating_nsfw)) },
-    )
+    if (!isSfwModeLocked) {
+        FilterChip(
+            selected = ratingFilter == ExtraRatingFilter.NSFW,
+            onClick = { onRatingFilter(ExtraRatingFilter.NSFW) },
+            label = { Text(stringResource(MR.strings.krold_extras_rating_nsfw)) },
+        )
+    }
 }
 
 @Composable
