@@ -41,7 +41,8 @@ class SfwFilterEngine(
                 .asSequence()
                 .filter { it.contentWarning == ContentWarning.NSFW }
                 .flatMap { it.sources.asSequence() }
-                .mapTo(mutableSetOf()) { it.id }
+                .map { it.id }
+                .toSet()
         }
         .onStart { emit(emptySet()) }
         .distinctUntilChanged()
@@ -80,7 +81,8 @@ class SfwFilterEngine(
                 getLibraryManga.subscribe().map { list ->
                     list.asSequence()
                         .filter { isHidden(it, rules) }
-                        .mapTo(mutableSetOf()) { it.id }
+                        .map { it.id }
+                        .toSet()
                 }
             }
         }
