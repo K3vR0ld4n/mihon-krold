@@ -109,7 +109,7 @@ jobs:
           fi
 
           CURRENT_VERSION=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)"/\1/')
-          KROLD_TAG="${UPSTREAM_TAG}-krold"
+          KROLD_TAG="${UPSTREAM_TAG}-krold.1"
 
           echo "Latest upstream release: $UPSTREAM_TAG ($UPSTREAM_URL)"
           echo "Current fork versionName: $CURRENT_VERSION"
@@ -129,7 +129,14 @@ jobs:
           PY
           )
 
-          if [ "$IS_NEWER" != "true" ] || ( [ "$DRY_RUN" != "true" ] && gh release view "$KROLD_TAG" >/dev/null 2>&1 ); then
+          ALREADY_RELEASED="false"
+          if [ "$DRY_RUN" != "true" ]; then
+            if gh release view "$KROLD_TAG" >/dev/null 2>&1 || gh release view "${UPSTREAM_TAG}-krold" >/dev/null 2>&1; then
+              ALREADY_RELEASED="true"
+            fi
+          fi
+
+          if [ "$IS_NEWER" != "true" ] || [ "$ALREADY_RELEASED" = "true" ]; then
             echo "Already at or ahead of $UPSTREAM_TAG (fork=$CURRENT_VERSION). Nothing to do."
             echo "needs_sync=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -198,15 +205,25 @@ jobs:
               return tuple(int(x) for x in nums[:3]) if nums else (0, 0, 0)
 
           cur_ver = m_name.group(2)
+          changed = False
           if parse(cur_ver) < parse(target_ver):
               new_code = int(m_code.group(2)) + 1
               text = text[:m_code.start()] + f"{m_code.group(1)}{new_code}" + text[m_code.end():]
               m_name = re.search(r'(versionName\s*=\s*")([^"]+)(")', text)
               text = text[:m_name.start()] + f"{m_name.group(1)}{target_ver}{m_name.group(3)}" + text[m_name.end():]
-              gradle_path.write_text(text, encoding="utf-8")
+              changed = True
               print(f"Bumped versionName {cur_ver} -> {target_ver} (versionCode -> {new_code})")
           else:
               print(f"versionName {cur_ver} already matches or exceeds {target_ver}.")
+
+          new_text, n_sub = re.subn(r'versionNameSuffix\s*=\s*"-krold\.\d+"', 'versionNameSuffix = "-krold.1"', text, count=1)
+          if n_sub and new_text != text:
+              text = new_text
+              changed = True
+              print("Reset versionNameSuffix to -krold.1 for new upstream base version.")
+
+          if changed:
+              gradle_path.write_text(text, encoding="utf-8")
           PY
           if ! git diff --quiet app/build.gradle.kts; then
             git add app/build.gradle.kts
@@ -269,10 +286,10 @@ jobs:
           UPSTREAM_URL: ${{ steps.check.outputs.url }}
         run: |
           set -euo pipefail
-          KROLD_TAG="${UPSTREAM_TAG}-krold"
+          KROLD_TAG="${UPSTREAM_TAG}-krold.1"
 
-          cp app/build/outputs/apk/foss/app-universal-foss.apk "mihon-krold-${UPSTREAM_TAG}-foss.apk"
-          cp app/build/outputs/apk/foss/app-arm64-v8a-foss.apk "mihon-krold-arm64-v8a-${UPSTREAM_TAG}.apk"
+          cp app/build/outputs/apk/foss/app-universal-foss.apk "mihon-krold-${KROLD_TAG}-foss.apk"
+          cp app/build/outputs/apk/foss/app-arm64-v8a-foss.apk "mihon-krold-arm64-v8a-${KROLD_TAG}.apk"
 
           if gh release view "$KROLD_TAG" >/dev/null 2>&1; then
             echo "Release $KROLD_TAG already exists, skipping creation."
@@ -280,15 +297,15 @@ jobs:
           fi
 
           gh release create "$KROLD_TAG" \
-            "mihon-krold-${UPSTREAM_TAG}-foss.apk" \
-            "mihon-krold-arm64-v8a-${UPSTREAM_TAG}.apk" \
-            --title "Mihon Krold ${UPSTREAM_TAG}" \
+            "mihon-krold-${KROLD_TAG}-foss.apk" \
+            "mihon-krold-arm64-v8a-${KROLD_TAG}.apk" \
+            --title "Mihon Krold ${KROLD_TAG}" \
             --notes "Sincronización automática con Mihon oficial [${UPSTREAM_TAG}](${UPSTREAM_URL}).
 
-          Incluye todas las mejoras de **Mihon Krold** (Galería: Portadas MangaDex, Danbooru, Yande.re, Pixiv y Zerochan) con todos los tests y compilación verificados en CI.
+          Incluye todas las mejoras de **Mihon Krold** (Galería: Portadas MangaDex, Danbooru, Yande.re, Pixiv, Zerochan y Pinterest) con todos los tests y compilación verificados en CI.
 
-          - **Recomendado (actualizador interno / universal):** \`mihon-krold-${UPSTREAM_TAG}-foss.apk\`
-          - **Más liviano (teléfonos modernos ARM64):** \`mihon-krold-arm64-v8a-${UPSTREAM_TAG}.apk\`"
+          - **Recomendado (actualizador interno / universal):** \`mihon-krold-${KROLD_TAG}-foss.apk\`
+          - **Más liviano (teléfonos modernos ARM64):** \`mihon-krold-arm64-v8a-${KROLD_TAG}.apk\`"
 
       - name: Notify owner on merge conflict or build failure
         if: >-

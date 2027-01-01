@@ -30,28 +30,39 @@ class GetApplicationRelease(
         versionName: String,
         versionTag: String,
     ): Boolean {
-        // Removes prefixes like "r" or "v"
-        val newVersion = versionTag.replace("[^\\d.]".toRegex(), "")
         return if (isNightly) {
             // Nightly builds: based on releases in "mihonapp/mihon-preview" repo
             // tagged as something like "r1234"
+            val newVersion = versionTag.replace("[^\\d.]".toRegex(), "")
             newVersion.toInt() > commitCount
         } else {
-            // Release builds: based on releases in "mihonapp/mihon" repo
-            // tagged as something like "v0.1.2"
-            val oldVersion = versionName.replace("[^\\d.]".toRegex(), "")
+            // Release builds: supports standard SemVer (v0.21.3) and fork revisions (v0.21.3-krold.2)
+            val newSemVer = parseVersionParts(versionTag)
+            val oldSemVer = parseVersionParts(versionName)
 
-            val newSemVer = newVersion.split(".").map { it.toInt() }
-            val oldSemVer = oldVersion.split(".").map { it.toInt() }
-
-            oldSemVer.forEachIndexed { index, i ->
-                if (newSemVer[index] > i) {
-                    return true
+            for (index in newSemVer.indices) {
+                if (newSemVer[index] != oldSemVer[index]) {
+                    return newSemVer[index] > oldSemVer[index]
                 }
             }
 
             false
         }
+    }
+
+    private fun parseVersionParts(version: String): List<Int> {
+        val base = version.substringBefore('-')
+        val suffix = version.substringAfter('-', missingDelimiterValue = "")
+        val baseParts = base.replace("[^\\d.]".toRegex(), "")
+            .split(".")
+            .mapNotNull { it.toIntOrNull() }
+        val forkRevision = FORK_REVISION_REGEX.find(suffix)?.value?.toIntOrNull() ?: 0
+        return listOf(
+            baseParts.getOrElse(0) { 0 },
+            baseParts.getOrElse(1) { 0 },
+            baseParts.getOrElse(2) { 0 },
+            forkRevision,
+        )
     }
 
     data class Arguments(
@@ -67,5 +78,9 @@ class GetApplicationRelease(
         data class NewUpdate(val release: Release) : Result
         data object NoNewUpdate : Result
         data object OsTooOld : Result
+    }
+
+    companion object {
+        private val FORK_REVISION_REGEX = Regex("\\d+")
     }
 }

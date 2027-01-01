@@ -89,6 +89,8 @@ android {
         create("foss") {
             initWith(release)
 
+            versionNameSuffix = "-krold.2"
+
             matchingFallbacks.addAll(commonMatchingFallbacks)
         }
         create("nightly") {

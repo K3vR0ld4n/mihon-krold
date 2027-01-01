@@ -96,4 +96,95 @@ class GetApplicationReleaseTest {
 
         result shouldBe GetApplicationRelease.Result.NoNewUpdate
     }
+
+    @Test
+    fun `When has higher krold fork revision on same base version expect new update`() = runTest {
+        val release = Release(
+            "v0.21.3-krold.2",
+            "info",
+            "http://example.com/release_link",
+            "http://example.com/release_link.apk",
+        )
+
+        coEvery { releaseService.latest(any()) } returns release
+
+        val fromRev1 = getApplicationRelease.await(
+            GetApplicationRelease.Arguments(
+                isFoss = true,
+                isNightly = false,
+                commitCount = 0,
+                versionName = "0.21.3-krold.1",
+                repository = "K3vR0ld4n/mihon-krold",
+            ),
+        )
+        (fromRev1 as GetApplicationRelease.Result.NewUpdate).release shouldBe release
+
+        val fromUnnumbered = getApplicationRelease.await(
+            GetApplicationRelease.Arguments(
+                isFoss = true,
+                isNightly = false,
+                commitCount = 0,
+                versionName = "0.21.3",
+                repository = "K3vR0ld4n/mihon-krold",
+            ),
+        )
+        (fromUnnumbered as GetApplicationRelease.Result.NewUpdate).release shouldBe release
+    }
+
+    @Test
+    fun `When on same or newer krold revision expect no new update`() = runTest {
+        val release = Release(
+            "v0.21.3-krold.2",
+            "info",
+            "http://example.com/release_link",
+            "http://example.com/release_link.apk",
+        )
+
+        coEvery { releaseService.latest(any()) } returns release
+
+        val same = getApplicationRelease.await(
+            GetApplicationRelease.Arguments(
+                isFoss = true,
+                isNightly = false,
+                commitCount = 0,
+                versionName = "0.21.3-krold.2",
+                repository = "K3vR0ld4n/mihon-krold",
+            ),
+        )
+        same shouldBe GetApplicationRelease.Result.NoNewUpdate
+
+        val newer = getApplicationRelease.await(
+            GetApplicationRelease.Arguments(
+                isFoss = true,
+                isNightly = false,
+                commitCount = 0,
+                versionName = "0.21.3-krold.10",
+                repository = "K3vR0ld4n/mihon-krold",
+            ),
+        )
+        newer shouldBe GetApplicationRelease.Result.NoNewUpdate
+    }
+
+    @Test
+    fun `When upstream base version increases with reset krold revision expect new update`() = runTest {
+        val release = Release(
+            "v0.21.4-krold.1",
+            "info",
+            "http://example.com/release_link",
+            "http://example.com/release_link.apk",
+        )
+
+        coEvery { releaseService.latest(any()) } returns release
+
+        val result = getApplicationRelease.await(
+            GetApplicationRelease.Arguments(
+                isFoss = true,
+                isNightly = false,
+                commitCount = 0,
+                versionName = "0.21.3-krold.9",
+                repository = "K3vR0ld4n/mihon-krold",
+            ),
+        )
+        (result as GetApplicationRelease.Result.NewUpdate).release shouldBe release
+    }
 }
