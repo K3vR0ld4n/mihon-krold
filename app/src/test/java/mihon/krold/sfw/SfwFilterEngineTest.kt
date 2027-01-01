@@ -116,4 +116,17 @@ class SfwFilterEngineTest {
         SfwFilterEngine.isMangaHidden(4L, 1L, emptyList(), ContentRating.Everyone, listOf("Comedy", "Sports"), rules)
             .shouldBe(false)
     }
+
+    @Test
+    fun `grouped hidden source name resolves all language variants and legacy numeric ids`() {
+        val byName = mapOf(
+            "mangadex" to setOf(101L, 102L, 103L),
+            "nhentai" to setOf(201L, 202L),
+        )
+        val resolved = SfwFilterEngine.resolveManualHiddenSourceIds(
+            storedEntries = setOf("mangadex", "999"),
+            sourceIdsByName = byName,
+        )
+        resolved shouldBe setOf(101L, 102L, 103L, 999L)
+    }
 }

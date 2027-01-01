@@ -87,11 +87,11 @@ data object SettingsSecurityScreen : SearchableSettings {
         val sourceEntries = remember(loadedExtensions) {
             loadedExtensions
                 .flatMap { it.sources }
-                .distinctBy { it.id }
-                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-                .associate { source ->
-                    source.id.toString() to "${source.name} (${source.lang.uppercase()})"
-                }
+                .map { it.name.trim() }
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase() }
+                .sortedWith(String.CASE_INSENSITIVE_ORDER)
+                .associateBy { it.lowercase() }
         }
 
         if (showCustomTagsDialog) {

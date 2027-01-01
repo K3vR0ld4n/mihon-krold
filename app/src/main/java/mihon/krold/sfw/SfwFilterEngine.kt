@@ -46,16 +46,31 @@ class SfwFilterEngine(
         }
     }
 
-    private val nsfwSourceIdsFlow: Flow<Set<Long>> = extensionManager.loadedExtensionsFlow
+    private data class ExtensionSourceIndex(
+        val nsfwSourceIds: Set<Long> = emptySet(),
+        val sourceIdsByName: Map<String, Set<Long>> = emptyMap(),
+    )
+
+    private val extensionSourceIndexFlow: Flow<ExtensionSourceIndex> = extensionManager.loadedExtensionsFlow
         .map { extensions ->
-            extensions
-                .asSequence()
-                .filter { it.contentWarning == ContentWarning.NSFW }
-                .flatMap { it.sources.asSequence() }
-                .map { it.id }
-                .toSet()
+            val nsfwIds = mutableSetOf<Long>()
+            val byName = mutableMapOf<String, MutableSet<Long>>()
+            extensions.forEach { ext ->
+                val isNsfwExt = ext.contentWarning == ContentWarning.NSFW
+                ext.sources.forEach { source ->
+                    if (isNsfwExt) nsfwIds.add(source.id)
+                    val normalizedName = source.name.trim().lowercase()
+                    if (normalizedName.isNotEmpty()) {
+                        byName.getOrPut(normalizedName) { mutableSetOf() }.add(source.id)
+                    }
+                }
+            }
+            ExtensionSourceIndex(
+                nsfwSourceIds = nsfwIds.toSet(),
+                sourceIdsByName = byName.mapValues { it.value.toSet() },
+            )
         }
-        .onStart { emit(emptySet()) }
+        .onStart { emit(ExtensionSourceIndex()) }
         .distinctUntilChanged()
 
     private val manualSelectionsFlow: Flow<Triple<Set<String>, Set<String>, Set<String>>> = combine(
@@ -77,18 +92,18 @@ class SfwFilterEngine(
         manualSelectionsFlow,
         preferences.sfwCustomHiddenTags.changes(),
         toggleFlagsFlow,
-        nsfwSourceIdsFlow,
-    ) { enabled, (rawCats, rawMangas, rawSources), rawCustomTags, (hideSources, hideMeta, hideEcchi), nsfwSources ->
+        extensionSourceIndexFlow,
+    ) { enabled, (rawCats, rawMangas, rawSources), rawCustomTags, (hideSources, hideMeta, hideEcchi), extIndex ->
         SfwRules(
             enabled = enabled,
             hiddenCategoryIds = rawCats.mapNotNullTo(mutableSetOf()) { it.toLongOrNull() },
             hiddenMangaIds = rawMangas.mapNotNullTo(mutableSetOf()) { it.toLongOrNull() },
-            manualHiddenSourceIds = rawSources.mapNotNullTo(mutableSetOf()) { it.toLongOrNull() },
+            manualHiddenSourceIds = resolveManualHiddenSourceIds(rawSources, extIndex.sourceIdsByName),
             customHiddenTags = parseCustomTags(rawCustomTags),
             hideNsfwSources = hideSources,
             hideByMetadata = hideMeta,
             hideEcchiTags = hideEcchi,
-            nsfwSourceIds = nsfwSources,
+            nsfwSourceIds = extIndex.nsfwSourceIds,
         )
     }
         .distinctUntilChanged()
@@ -162,6 +177,23 @@ class SfwFilterEngine(
         )
 
         private val CUSTOM_TAG_DELIMITERS = Regex("[,;\\n]+")
+
+        fun resolveManualHiddenSourceIds(
+            storedEntries: Set<String>,
+            sourceIdsByName: Map<String, Set<Long>>,
+        ): Set<Long> {
+            if (storedEntries.isEmpty()) return emptySet()
+            val resolved = mutableSetOf<Long>()
+            storedEntries.forEach { entry ->
+                val asId = entry.toLongOrNull()
+                if (asId != null) {
+                    resolved.add(asId)
+                } else {
+                    sourceIdsByName[entry.trim().lowercase()]?.let { resolved.addAll(it) }
+                }
+            }
+            return resolved
+        }
 
         fun parseCustomTags(raw: String): Set<String> {
             if (raw.isBlank()) return emptySet()
