@@ -5,6 +5,7 @@ import io.kotest.matchers.doubles.shouldBeGreaterThan
 import io.kotest.matchers.doubles.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
 import mihon.krold.extras.model.CoverLocaleFilter
 import mihon.krold.extras.model.DanbooruOfficialSubtype
 import mihon.krold.extras.model.ExtraContentType
@@ -15,10 +16,12 @@ import mihon.krold.extras.model.ExtraSortOrder
 import mihon.krold.extras.model.ExtraSourceTab
 import mihon.krold.extras.model.ExtrasFilterState
 import mihon.krold.extras.model.ExtrasSettings
+import mihon.krold.extras.model.PinterestQueryFocus
 import mihon.krold.extras.model.RatingBadgeTone
 import mihon.krold.extras.model.ResolvedIdentity
 import mihon.krold.extras.network.runSuspendCatching
 import mihon.krold.extras.provider.DanbooruProvider
+import mihon.krold.extras.provider.PinterestProvider
 import mihon.krold.extras.provider.PixivProvider
 import mihon.krold.extras.provider.ZerochanProvider
 import mihon.krold.extras.resolver.TitleCleaner
@@ -186,6 +189,7 @@ class ExtrasCoreTest {
         defaults.copy(orientation = ExtraOrientationFilter.LANDSCAPE)
             .hasAdvancedFilters(ExtraSourceTab.YANDERE) shouldBe true
         defaults.copy(sortOrder = ExtraSortOrder.SCORE).hasAdvancedFilters(ExtraSourceTab.ZEROCHAN) shouldBe true
+        defaults.copy(pinterestHdOnly = true).hasAdvancedFilters(ExtraSourceTab.PINTEREST) shouldBe true
     }
 
     @Test
@@ -250,6 +254,7 @@ class ExtrasCoreTest {
             enableYandere = false,
             enablePixiv = false,
             enableZerochan = false,
+            enablePinterest = false,
         )
         noneEnabled.enabledTabs() shouldBe listOf(ExtraSourceTab.COVERS)
 
@@ -259,11 +264,13 @@ class ExtrasCoreTest {
             enableYandere = false,
             enablePixiv = true,
             enableZerochan = false,
+            enablePinterest = true,
         )
         custom.enabledTabs() shouldBe listOf(
             ExtraSourceTab.COVERS,
             ExtraSourceTab.DANBOORU,
             ExtraSourceTab.PIXIV,
+            ExtraSourceTab.PINTEREST,
         )
     }
 
@@ -316,5 +323,98 @@ class ExtrasCoreTest {
         }
         val failed = runSuspendCatching { throw IOException("network error") }
         failed.isFailure shouldBe true
+    }
+
+    @Test
+    fun `pinterest query builder applies focus suffixes without duplicating keywords`() {
+        PinterestProvider.selectBaseTitle(
+            listOf("ぼっち・ざ・ろっく", "Bocchi the Rock!"),
+            overrideQuery = null,
+        ) shouldBe "Bocchi the Rock!"
+
+        PinterestProvider.buildSearchQuery("Frieren", PinterestQueryFocus.OFFICIAL_ART) shouldBe
+            "Frieren official art"
+        PinterestProvider.buildSearchQuery("Frieren official art", PinterestQueryFocus.OFFICIAL_ART) shouldBe
+            "Frieren official art"
+        PinterestProvider.buildSearchQuery("Frieren", PinterestQueryFocus.COVERS) shouldBe
+            "Frieren manga cover"
+        PinterestProvider.buildSearchQuery("Frieren", PinterestQueryFocus.ALL) shouldBe
+            "Frieren manga"
+        PinterestProvider.buildSearchQuery("Frieren fanart", PinterestQueryFocus.ALL, isManualOverride = true) shouldBe
+            "Frieren fanart"
+    }
+
+    @Test
+    fun `pinterest parser skips ads and videos extracts orig urls and respects hd filter`() {
+        val sampleJson = """
+            {
+              "resource_response": {
+                "bookmark": "NEXT_BM_123",
+                "data": {
+                  "results": [
+                    {
+                      "id": "pin_ok_hd",
+                      "type": "pin",
+                      "is_promoted": false,
+                      "grid_title": "Frieren Vol 1",
+                      "images": {
+                        "474x": {"url": "https://i.pinimg.com/474x/a.jpg", "width": 474, "height": 680},
+                        "orig": {"url": "https://i.pinimg.com/originals/a.jpg", "width": 1200, "height": 1700}
+                      }
+                    },
+                    {
+                      "id": "pin_small",
+                      "type": "pin",
+                      "is_promoted": false,
+                      "grid_title": "Tiny",
+                      "images": {
+                        "orig": {"url": "https://i.pinimg.com/originals/b.jpg", "width": 400, "height": 600}
+                      }
+                    },
+                    {
+                      "id": "pin_ad",
+                      "type": "pin",
+                      "is_promoted": true,
+                      "images": {
+                        "orig": {"url": "https://i.pinimg.com/originals/c.jpg", "width": 1500, "height": 1500}
+                      }
+                    },
+                    {
+                      "id": "pin_vid",
+                      "type": "pin",
+                      "is_promoted": false,
+                      "videos": {"video_list": {}},
+                      "images": {
+                        "orig": {"url": "https://i.pinimg.com/originals/d.jpg", "width": 1500, "height": 1500}
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val json = Json { ignoreUnknownKeys = true }
+        val allRes = PinterestProvider.parseSearchResponse(
+            json = json,
+            body = sampleJson,
+            searchQuery = "Frieren official art",
+            browseUrl = "https://www.pinterest.com/search/pins/?q=Frieren",
+            hdOnly = false,
+        )
+        allRes.items.map { it.id } shouldBe listOf("pin_ok_hd", "pin_small")
+        allRes.items.first().thumbUrl shouldBe "https://i.pinimg.com/474x/a.jpg"
+        allRes.items.first().originalUrl shouldBe "https://i.pinimg.com/originals/a.jpg"
+        allRes.nextCursor shouldBe "NEXT_BM_123"
+        allRes.hasMore shouldBe true
+
+        val hdOnlyRes = PinterestProvider.parseSearchResponse(
+            json = json,
+            body = sampleJson,
+            searchQuery = "Frieren official art",
+            browseUrl = "https://www.pinterest.com/search/pins/?q=Frieren",
+            hdOnly = true,
+        )
+        hdOnlyRes.items.map { it.id } shouldBe listOf("pin_ok_hd")
     }
 }

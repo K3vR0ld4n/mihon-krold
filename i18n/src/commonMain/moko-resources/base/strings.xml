@@ -1215,4 +1215,10 @@
     <string name="krold_extras_pixiv_test_ok">Pixiv session active (R-18 enabled)</string>
     <string name="krold_extras_pixiv_test_ok_user">Connected to Pixiv as %s (R-18 enabled)</string>
     <string name="krold_extras_pixiv_test_fail">Invalid or expired Pixiv PHPSESSID cookie.</string>
+    <string name="krold_extras_web_pinterest">Search on Pinterest</string>
+    <string name="krold_extras_enable_pinterest_sub">Web search · SFW only (no login required)</string>
+    <string name="krold_extras_pinterest_hd_only">High resolution only (≥ 1000 px)</string>
+    <string name="krold_extras_pinterest_sfw_note">Pinterest only shows SFW images. Ads and videos are hidden automatically.</string>
+    <string name="krold_extras_note_pinterest_error">Could not load results from Pinterest right now. Use Open in browser to view directly on Pinterest.</string>
+    <string name="krold_extras_note_pinterest_empty">No images found on Pinterest for this search. Try editing the search title or switching focus to All.</string>
 </resources>

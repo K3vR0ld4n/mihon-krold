@@ -107,6 +107,7 @@ import mihon.krold.extras.model.ExtraImage
 import mihon.krold.extras.model.ExtraRatingFilter
 import mihon.krold.extras.model.ExtraSourceTab
 import mihon.krold.extras.model.ExtrasFilterState
+import mihon.krold.extras.model.PinterestQueryFocus
 import mihon.krold.extras.model.RatingBadgeTone
 import mihon.krold.extras.resolver.TitleCleaner
 import tachiyomi.i18n.MR
@@ -250,6 +251,13 @@ fun MangaExtrasScreen(mangaId: Long) {
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text(stringResource(MR.strings.krold_extras_web_pinterest)) },
+                                onClick = {
+                                    showWebMenu = false
+                                    context.openInBrowser(viewModel.pinterestSearchUrl())
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(MR.strings.krold_extras_comic_natalie)) },
                                 onClick = {
                                     showWebMenu = false
@@ -353,6 +361,7 @@ fun MangaExtrasScreen(mangaId: Long) {
                         onContentType = viewModel::setContentType,
                         onRatingFilter = viewModel::setRatingFilter,
                         onCoverLocale = viewModel::setCoverLocale,
+                        onPinterestFocus = viewModel::setPinterestFocus,
                         onOpenAllFilters = viewModel::openFilterSheet,
                     )
 
@@ -494,6 +503,7 @@ private fun ExtrasQuickFilterBar(
     onContentType: (ExtraContentType) -> Unit,
     onRatingFilter: (ExtraRatingFilter) -> Unit,
     onCoverLocale: (CoverLocaleFilter) -> Unit,
+    onPinterestFocus: (PinterestQueryFocus) -> Unit,
     onOpenAllFilters: () -> Unit,
 ) {
     val hasAdvanced = filters.hasAdvancedFilters(tab)
@@ -568,6 +578,24 @@ private fun ExtrasQuickFilterBar(
                 FilterChip(
                     selected = filters.contentType != ExtraContentType.OFFICIAL,
                     onClick = { onContentType(ExtraContentType.ALL) },
+                    label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
+                )
+            }
+
+            ExtraSourceTab.PINTEREST -> {
+                FilterChip(
+                    selected = filters.pinterestFocus == PinterestQueryFocus.OFFICIAL_ART,
+                    onClick = { onPinterestFocus(PinterestQueryFocus.OFFICIAL_ART) },
+                    label = { Text(stringResource(MR.strings.krold_extras_filter_official)) },
+                )
+                FilterChip(
+                    selected = filters.pinterestFocus == PinterestQueryFocus.COVERS,
+                    onClick = { onPinterestFocus(PinterestQueryFocus.COVERS) },
+                    label = { Text(stringResource(MR.strings.krold_extras_tab_covers)) },
+                )
+                FilterChip(
+                    selected = filters.pinterestFocus == PinterestQueryFocus.ALL,
+                    onClick = { onPinterestFocus(PinterestQueryFocus.ALL) },
                     label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
                 )
             }
@@ -904,5 +932,6 @@ private fun tabLabel(tab: ExtraSourceTab): String {
         ExtraSourceTab.YANDERE -> "Yande.re"
         ExtraSourceTab.PIXIV -> "Pixiv"
         ExtraSourceTab.ZEROCHAN -> "Zerochan"
+        ExtraSourceTab.PINTEREST -> "Pinterest"
     }
 }

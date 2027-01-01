@@ -64,6 +64,7 @@ import mihon.krold.extras.model.ExtrasFilterState
 import mihon.krold.extras.model.ExtrasSettings
 import mihon.krold.extras.model.MangaDexSearchCandidate
 import mihon.krold.extras.model.ManualSearchMode
+import mihon.krold.extras.model.PinterestQueryFocus
 import mihon.krold.extras.model.PixivSortOrder
 import mihon.krold.extras.model.PixivWorkType
 import mihon.krold.extras.model.ZerochanSizeFilter
@@ -402,6 +403,42 @@ fun ExtrasFilterSheet(
                         )
                     }
                 }
+
+                ExtraSourceTab.PINTEREST -> {
+                    FilterSectionTitle(stringResource(MR.strings.krold_extras_section_art_type))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = draft.pinterestFocus == PinterestQueryFocus.OFFICIAL_ART,
+                            onClick = { draft = draft.copy(pinterestFocus = PinterestQueryFocus.OFFICIAL_ART) },
+                            label = { Text(stringResource(MR.strings.krold_extras_filter_official)) },
+                        )
+                        FilterChip(
+                            selected = draft.pinterestFocus == PinterestQueryFocus.COVERS,
+                            onClick = { draft = draft.copy(pinterestFocus = PinterestQueryFocus.COVERS) },
+                            label = { Text(stringResource(MR.strings.krold_extras_tab_covers)) },
+                        )
+                        FilterChip(
+                            selected = draft.pinterestFocus == PinterestQueryFocus.ALL,
+                            onClick = { draft = draft.copy(pinterestFocus = PinterestQueryFocus.ALL) },
+                            label = { Text(stringResource(MR.strings.krold_extras_filter_all)) },
+                        )
+                    }
+
+                    OrientationFilterRow(draft.orientation) { draft = draft.copy(orientation = it) }
+
+                    SourceToggleRow(
+                        title = stringResource(MR.strings.krold_extras_pinterest_hd_only),
+                        checked = draft.pinterestHdOnly,
+                        enabled = true,
+                        onCheckedChange = { draft = draft.copy(pinterestHdOnly = it) },
+                    )
+
+                    Text(
+                        text = stringResource(MR.strings.krold_extras_pinterest_sfw_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -730,6 +767,7 @@ fun ExtrasSettingsSheet(
     var enableYandere by remember(settings) { mutableStateOf(settings.enableYandere) }
     var enablePixiv by remember(settings) { mutableStateOf(settings.enablePixiv) }
     var enableZerochan by remember(settings) { mutableStateOf(settings.enableZerochan) }
+    var enablePinterest by remember(settings) { mutableStateOf(settings.enablePinterest) }
     var showRatingBadges by remember(settings) { mutableStateOf(settings.showRatingBadges) }
     var defaultRating by remember(settings) { mutableStateOf(settings.defaultRatingFilter) }
     var danbooruUser by remember(settings) { mutableStateOf(settings.danbooruUsername) }
@@ -744,6 +782,7 @@ fun ExtrasSettingsSheet(
         enableYandere,
         enablePixiv,
         enableZerochan,
+        enablePinterest,
     ).count { it }
 
     AdaptiveSheet(onDismissRequest = onDismissRequest) {
@@ -822,6 +861,13 @@ fun ExtrasSettingsSheet(
                 checked = enableZerochan,
                 enabled = !enableZerochan || enabledCount > 1,
                 onCheckedChange = { enableZerochan = it },
+            )
+            SourceToggleRow(
+                title = "Pinterest",
+                subtitle = stringResource(MR.strings.krold_extras_enable_pinterest_sub),
+                checked = enablePinterest,
+                enabled = !enablePinterest || enabledCount > 1,
+                onCheckedChange = { enablePinterest = it },
             )
 
             HorizontalDivider()
@@ -982,6 +1028,7 @@ fun ExtrasSettingsSheet(
                                 enableYandere = enableYandere,
                                 enablePixiv = enablePixiv,
                                 enableZerochan = enableZerochan,
+                                enablePinterest = enablePinterest,
                                 showRatingBadges = showRatingBadges,
                                 defaultRatingFilter = defaultRating,
                                 danbooruUsername = danbooruUser.trim(),

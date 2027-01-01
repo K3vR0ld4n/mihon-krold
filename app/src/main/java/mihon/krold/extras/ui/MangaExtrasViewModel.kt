@@ -47,12 +47,14 @@ import mihon.krold.extras.model.ExtrasSettings
 import mihon.krold.extras.model.MangaDexSearchCandidate
 import mihon.krold.extras.model.MangaExtraOverride
 import mihon.krold.extras.model.ManualSearchMode
+import mihon.krold.extras.model.PinterestQueryFocus
 import mihon.krold.extras.model.ResolvedIdentity
 import mihon.krold.extras.model.TagSuggestion
 import mihon.krold.extras.network.ExtrasHttpClient
 import mihon.krold.extras.network.runSuspendCatching
 import mihon.krold.extras.provider.DanbooruProvider
 import mihon.krold.extras.provider.MangaDexCoversProvider
+import mihon.krold.extras.provider.PinterestProvider
 import mihon.krold.extras.provider.PixivProvider
 import mihon.krold.extras.provider.YandereProvider
 import mihon.krold.extras.provider.ZerochanProvider
@@ -87,6 +89,7 @@ class MangaExtrasViewModel(
     private val yandereProvider: YandereProvider,
     private val pixivProvider: PixivProvider,
     private val zerochanProvider: ZerochanProvider,
+    private val pinterestProvider: PinterestProvider,
 ) : ViewModel() {
 
     val imageLoader: ImageLoader
@@ -168,6 +171,12 @@ class MangaExtrasViewModel(
     fun setCoverLocale(locale: CoverLocaleFilter) {
         if (state.value.filters.coverLocale == locale) return
         state.update { it.copy(filters = it.filters.copy(coverLocale = locale), selectedIds = emptySet()) }
+        loadTabIfNeeded(state.value.selectedTab, force = true)
+    }
+
+    fun setPinterestFocus(focus: PinterestQueryFocus) {
+        if (state.value.filters.pinterestFocus == focus) return
+        state.update { it.copy(filters = it.filters.copy(pinterestFocus = focus), selectedIds = emptySet()) }
         loadTabIfNeeded(state.value.selectedTab, force = true)
     }
 
@@ -259,7 +268,7 @@ class MangaExtrasViewModel(
                         val resolved = ensureBestUrls(img)
                         val bytes = downloadValidImageBytes(resolved, preferOriginal = true)
                         val safeName = DiskUtil.buildValidFilename(
-                            "${mangaTitle}_${resolved.source.name.lowercase()}_${resolved.id}",
+                            "${mangaTitle}_${resolved.source.name.lowercase()}_${resolved.id.take(24)}",
                         )
                         withContext(Dispatchers.IO) {
                             imageSaver.save(
@@ -314,7 +323,7 @@ class MangaExtrasViewModel(
                         val resolved = ensureBestUrls(img)
                         val bytes = downloadValidImageBytes(resolved, preferOriginal = false)
                         val safeName = DiskUtil.buildValidFilename(
-                            "${mangaTitle}_${resolved.source.name.lowercase()}_${resolved.id}",
+                            "${mangaTitle}_${resolved.source.name.lowercase()}_${resolved.id.take(24)}",
                         )
                         val uri = withContext(Dispatchers.IO) {
                             imageSaver.save(
@@ -366,6 +375,7 @@ class MangaExtrasViewModel(
         val tabState = current.tabs[tab] ?: return
         if (tabState.isLoading || tabState.isLoadingMore || !tabState.result.hasMore) return
         if (tab == ExtraSourceTab.COVERS) return
+        if (tab == ExtraSourceTab.PINTEREST && tabState.nextCursor.isNullOrBlank()) return
 
         val startPage = tabState.page + 1
         val expectedKey = tabState.loadedKey
@@ -374,6 +384,7 @@ class MangaExtrasViewModel(
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch {
             var pageToFetch = startPage
+            var cursorToFetch = tabState.nextCursor
             var collected = emptyList<ExtraImage>()
             var hasMore = false
             val existingIds = tabState.result.items.mapTo(mutableSetOf()) { it.id }
@@ -382,14 +393,15 @@ class MangaExtrasViewModel(
             var attempts = 0
             while (attempts < 3) {
                 attempts++
-                val extra = fetchTabPage(tab, pageToFetch)
+                val extra = fetchTabPage(tab, pageToFetch, cursorToFetch)
                 hasMore = extra.hasMore
+                cursorToFetch = extra.nextCursor
                 val novel = extra.items.filter { it.id !in existingIds }
                 if (novel.isNotEmpty()) {
                     collected = novel
                     break
                 }
-                if (!hasMore) break
+                if (!hasMore || (tab == ExtraSourceTab.PINTEREST && cursorToFetch.isNullOrBlank())) break
                 pageToFetch++
             }
 
@@ -400,6 +412,7 @@ class MangaExtrasViewModel(
                 prev.copy(
                     isLoadingMore = false,
                     page = pageToFetch,
+                    nextCursor = cursorToFetch,
                     result = prev.result.copy(
                         items = merged,
                         hasMore = hasMore && madeProgress,
@@ -498,6 +511,11 @@ class MangaExtrasViewModel(
                 cur.override?.pixivQuery ?: cur.identity?.japanese?.ifBlank { cur.identity.romaji }
             }
             ExtraSourceTab.ZEROCHAN -> cur.override?.zerochanQuery ?: cur.identity?.romaji
+            ExtraSourceTab.PINTEREST -> {
+                cur.override?.pinterestQuery
+                    ?: cur.identity?.romaji?.ifBlank { cur.identity.english }
+                    ?: cur.manga?.title
+            }
             ExtraSourceTab.COVERS -> cur.override?.manualQuery ?: cur.manga?.title
         }.orEmpty()
 
@@ -606,6 +624,7 @@ class MangaExtrasViewModel(
                 }
                 ExtraSourceTab.PIXIV -> prev.copy(pixivQuery = cleanTag)
                 ExtraSourceTab.ZEROCHAN -> prev.copy(zerochanQuery = cleanTag)
+                ExtraSourceTab.PINTEREST -> prev.copy(pinterestQuery = cleanTag)
                 ExtraSourceTab.COVERS -> prev.copy(manualQuery = cleanTag, mangaDexId = null)
             }
             store.saveOverride(mangaId, updated)
@@ -628,6 +647,7 @@ class MangaExtrasViewModel(
                 yandereTag = null,
                 pixivQuery = null,
                 zerochanQuery = null,
+                pinterestQuery = null,
             )
             store.saveOverride(mangaId, updated)
             resolvedDanbooruTag = null
@@ -845,7 +865,7 @@ class MangaExtrasViewModel(
                     state.value.manga?.title.orEmpty().ifBlank { "Manga" },
                 ).take(80)
                 val safeName = DiskUtil.buildValidFilename(
-                    "${mangaTitle}_${resolvedImage.source.name.lowercase()}_${resolvedImage.id}",
+                    "${mangaTitle}_${resolvedImage.source.name.lowercase()}_${resolvedImage.id.take(24)}",
                 )
                 val bytes = downloadValidImageBytes(resolvedImage, preferOriginal = true)
                 withContext(Dispatchers.IO) {
@@ -883,7 +903,7 @@ class MangaExtrasViewModel(
                 val mangaTitle = DiskUtil.buildValidFilename(
                     state.value.manga?.title.orEmpty().ifBlank { "Manga" },
                 ).take(80)
-                val safeName = DiskUtil.buildValidFilename("${mangaTitle}_${resolvedImage.id}")
+                val safeName = DiskUtil.buildValidFilename("${mangaTitle}_${resolvedImage.id.take(24)}")
                 val bytes = downloadValidImageBytes(resolvedImage, preferOriginal = false)
                 val uri = withContext(Dispatchers.IO) {
                     imageSaver.save(
@@ -993,6 +1013,15 @@ class MangaExtrasViewModel(
         return "https://www.google.com/search?tbm=isch&q=${URLEncoder.encode(title, "UTF-8")}"
     }
 
+    fun pinterestSearchUrl(): String {
+        val id = state.value.identity
+        val title = state.value.override?.pinterestQuery?.takeIf { it.isNotBlank() }
+            ?: id?.romaji?.takeIf { it.isNotBlank() }
+            ?: id?.english?.takeIf { it.isNotBlank() }
+            ?: state.value.manga?.title.orEmpty()
+        return PinterestProvider.buildBrowseUrl(title)
+    }
+
     fun comicNatalieSearchUrl(): String {
         val id = state.value.identity
         val baseTitle = id?.japanese?.takeIf { it.isNotBlank() }
@@ -1070,15 +1099,16 @@ class MangaExtrasViewModel(
 
         activeLoadJob?.cancel()
         loadMoreJob?.cancel()
-        updateTabState(tab) { it.copy(isLoading = true, isLoadingMore = false, page = 1) }
+        updateTabState(tab) { it.copy(isLoading = true, isLoadingMore = false, page = 1, nextCursor = null) }
 
         activeLoadJob = viewModelScope.launch {
-            val result = fetchTabPage(tab, page = 1)
+            val result = fetchTabPage(tab, page = 1, cursor = null)
             updateTabState(tab) {
                 it.copy(
                     isLoading = false,
                     isLoadingMore = false,
                     page = 1,
+                    nextCursor = result.nextCursor,
                     loadedKey = filterKey,
                     result = result,
                 )
@@ -1086,7 +1116,11 @@ class MangaExtrasViewModel(
         }
     }
 
-    private suspend fun fetchTabPage(tab: ExtraSourceTab, page: Int): ExtraPageResult {
+    private suspend fun fetchTabPage(
+        tab: ExtraSourceTab,
+        page: Int,
+        cursor: String? = null,
+    ): ExtraPageResult {
         val cur = state.value
         val manga = cur.manga ?: return ExtraPageResult()
         val identity = cur.identity ?: ResolvedIdentity()
@@ -1172,6 +1206,15 @@ class MangaExtrasViewModel(
                     orientation = filters.orientation,
                     sizeFilter = filters.zerochanSize,
                 )
+
+                ExtraSourceTab.PINTEREST -> pinterestProvider.fetchPosts(
+                    candidateTitles = titleList,
+                    overrideQuery = override?.pinterestQuery,
+                    bookmark = cursor,
+                    focus = filters.pinterestFocus,
+                    orientation = filters.orientation,
+                    hdOnly = filters.pinterestHdOnly,
+                )
             }
         }
     }
@@ -1189,6 +1232,7 @@ class MangaExtrasViewModel(
         val isLoading: Boolean = false,
         val isLoadingMore: Boolean = false,
         val page: Int = 1,
+        val nextCursor: String? = null,
         val loadedKey: String? = null,
         val result: ExtraPageResult = ExtraPageResult(),
     )

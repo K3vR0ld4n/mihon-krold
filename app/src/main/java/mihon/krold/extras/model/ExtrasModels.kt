@@ -10,6 +10,7 @@ enum class ExtraSourceTab {
     YANDERE,
     PIXIV,
     ZEROCHAN,
+    PINTEREST,
 }
 
 enum class ExtraContentType {
@@ -70,6 +71,12 @@ enum class ZerochanSizeFilter {
     HUGE,
 }
 
+enum class PinterestQueryFocus {
+    OFFICIAL_ART,
+    COVERS,
+    ALL,
+}
+
 enum class ManualSearchMode {
     MANGA_NAME,
     SERIES_TAG,
@@ -96,6 +103,8 @@ data class ExtrasFilterState(
     val pixivWorkType: PixivWorkType = PixivWorkType.ALL,
     val pixivSortOrder: PixivSortOrder = PixivSortOrder.NEWEST,
     val zerochanSize: ZerochanSizeFilter = ZerochanSizeFilter.ALL,
+    val pinterestFocus: PinterestQueryFocus = PinterestQueryFocus.OFFICIAL_ART,
+    val pinterestHdOnly: Boolean = false,
 ) {
     fun hasAdvancedFilters(tab: ExtraSourceTab): Boolean = when (tab) {
         ExtraSourceTab.COVERS -> coverLocale != CoverLocaleFilter.ORIGINAL_JA
@@ -123,6 +132,9 @@ data class ExtrasFilterState(
                 orientation != ExtraOrientationFilter.ALL ||
                 zerochanSize != ZerochanSizeFilter.ALL
         }
+        ExtraSourceTab.PINTEREST -> {
+            orientation != ExtraOrientationFilter.ALL || pinterestHdOnly
+        }
     }
 
     fun cacheKeyFor(tab: ExtraSourceTab): String = when (tab) {
@@ -133,6 +145,7 @@ data class ExtrasFilterState(
         ExtraSourceTab.YANDERE -> "yd:$ratingFilter|$sortOrder|$orientation|$yandereHdOnly"
         ExtraSourceTab.PIXIV -> "px:$ratingFilter|$pixivWorkType|$pixivSortOrder"
         ExtraSourceTab.ZEROCHAN -> "zc:$contentType|$sortOrder|$orientation|$zerochanSize"
+        ExtraSourceTab.PINTEREST -> "pt:$pinterestFocus|$orientation|$pinterestHdOnly"
     }
 }
 
@@ -213,6 +226,7 @@ data class ExtraImage(
 data class ExtraPageResult(
     val items: List<ExtraImage> = emptyList(),
     val hasMore: Boolean = false,
+    val nextCursor: String? = null,
     val matchedTag: String? = null,
     val totalPosts: Int? = null,
     val browseUrl: String? = null,
@@ -282,6 +296,7 @@ data class MangaExtraOverride(
     val yandereTag: String? = null,
     val pixivQuery: String? = null,
     val zerochanQuery: String? = null,
+    val pinterestQuery: String? = null,
 )
 
 @Serializable
@@ -291,6 +306,7 @@ data class ExtrasSettings(
     val enableYandere: Boolean = true,
     val enablePixiv: Boolean = true,
     val enableZerochan: Boolean = true,
+    val enablePinterest: Boolean = true,
     val showRatingBadges: Boolean = true,
     val danbooruUsername: String = "",
     val danbooruApiKey: String = "",
@@ -330,6 +346,7 @@ data class ExtrasSettings(
             if (enableYandere) add(ExtraSourceTab.YANDERE)
             if (enablePixiv) add(ExtraSourceTab.PIXIV)
             if (enableZerochan) add(ExtraSourceTab.ZEROCHAN)
+            if (enablePinterest) add(ExtraSourceTab.PINTEREST)
         }
         return list.ifEmpty { listOf(ExtraSourceTab.COVERS) }
     }

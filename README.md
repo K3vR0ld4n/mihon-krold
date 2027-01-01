@@ -40,13 +40,14 @@ Everything from [official Mihon](https://github.com/mihonapp/mihon), plus:
 ### Integrated On-Demand **Gallery** (`Galería`)
 Accessible from a dedicated **Gallery** button right on each manga's info page (loads nothing until you open it):
 
-- **5 configurable sources in tabs:**
+- **6 configurable sources in tabs:**
   - **Covers (MangaDex)** — volume covers with language filtering (`Original JP`, `All`, `EN`, `ES`).
   - **Danbooru** — official art, covers, magazine scans, or fanart, with smart romaji/alias tag matching.
   - **Yande.re** — high-resolution official scans and illustrations with orientation & `≥ 1500 px` filters.
   - **Pixiv** — automatic Japanese/romaji title search with full original resolution on view/download.
   - **Zerochan** — verified official artwork with on-demand full-resolution viewer & downloads.
-  - Quick web shortcuts to **Google Images** and **Comic Natalie** (for Japanese tokuten / release bonuses).
+  - **Pinterest** — SFW web search for official art, covers, and promotional visuals without login (ads/videos filtered out).
+  - Quick web shortcuts to **Google Images**, **Pinterest**, and **Comic Natalie** (for Japanese tokuten / release bonuses).
 - **Zero tracker requirement:** resolves alternative titles (romaji, English, Japanese, and author) automatically and caches resolved identities locally for 7 days.
 - **Per-source Filters & SFW by default:** compact quick-filter bar + full per-source filter sheet (starts in `SFW` by default, customizable in Gallery Settings), auto-hiding smoothly when scrolling down.
 - **Fullscreen Swipe Viewer:** smooth left/right swiping with pinch/double-tap zoom, two-layer zero-flicker HD loading, full-resolution save, share, and **Set as manga cover** (with confirmation dialog).
