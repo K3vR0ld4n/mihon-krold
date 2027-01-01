@@ -1011,4 +1011,17 @@
     <string name="krold_sfw_toast_manga_hidden">Se ocultará cuando el modo SFW esté activo</string>
     <string name="krold_sfw_toast_manga_visible">Volverá a mostrarse en modo SFW</string>
     <string name="krold_sfw_gallery_locked_note">Modo SFW activo: los filtros NSFW están bloqueados hasta que lo desactives.</string>
+    <string name="krold_widget_continue_label">Continuar leyendo</string>
+    <string name="krold_widget_continue_desc">Abre directamente el último manga que estabas leyendo con un toque</string>
+    <string name="krold_widget_continue_empty">Aún no hay mangas leídos recientemente</string>
+    <string name="krold_widget_continue_chapter">Cap. %s</string>
+    <string name="krold_widget_continue_read_btn">Leer</string>
+    <string name="krold_widget_recent_label">Leídos recientemente</string>
+    <string name="krold_widget_recent_desc">Cuadrícula de portadas de tus últimos mangas leídos</string>
+    <string name="krold_widget_category_label">Categoría de biblioteca</string>
+    <string name="krold_widget_category_desc">Cuadrícula de portadas de la categoría que elijas</string>
+    <string name="krold_widget_category_all">Toda la biblioteca</string>
+    <string name="krold_widget_category_empty">No hay mangas disponibles en esta categoría</string>
+    <string name="krold_widget_category_pick_title">Elegir categoría del widget</string>
+    <string name="krold_widget_category_pick_subtitle">Selecciona qué categoría de tu biblioteca mostrará este widget en tu pantalla de inicio</string>
 </resources>

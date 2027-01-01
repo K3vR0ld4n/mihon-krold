@@ -170,6 +170,15 @@
             android:theme="@style/Theme.Tachiyomi" />
 
         <activity
+            android:name="mihon.krold.widget.CategoryWidgetConfigActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Tachiyomi">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".ui.webview.WebViewActivity"
             android:configChanges="uiMode|orientation|screenSize"
             android:exported="false" />

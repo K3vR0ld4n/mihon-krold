@@ -45,6 +45,8 @@ import mihon.data.cache.ChapterCache
 import mihon.domain.extension.interactor.GetExtensionStoreCountAsFlow
 import mihon.domain.extension.repository.ExtensionStoreRepository
 import mihon.krold.sfw.SfwModePreferences
+import mihon.krold.sfw.SfwWidgetFilter
+import mihon.krold.widget.KroldWidgetPreferences
 import nl.adaptivity.xmlutil.serialization.XML
 import tachiyomi.domain.backup.service.BackupPreferences
 import tachiyomi.domain.category.interactor.GetCategories
@@ -91,6 +93,8 @@ interface AppGraph : ViewModelGraph {
     val privacyPreferences: PrivacyPreferences
     val securityPreferences: SecurityPreferences
     val sfwModePreferences: SfwModePreferences
+    val sfwWidgetFilter: SfwWidgetFilter
+    val kroldWidgetPreferences: KroldWidgetPreferences
     val downloadPreferences: DownloadPreferences
 
     val crashLogUtil: CrashLogUtil

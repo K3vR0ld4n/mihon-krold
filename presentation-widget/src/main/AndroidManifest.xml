@@ -35,5 +35,44 @@
                 android:value="true" />
         </receiver>
 
+        <receiver
+            android:name="mihon.krold.widget.ContinueReadingGlanceReceiver"
+            android:enabled="@bool/glance_appwidget_available"
+            android:exported="false"
+            android:label="@string/krold_widget_continue_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/krold_continue_reading_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name="mihon.krold.widget.RecentHistoryGridGlanceReceiver"
+            android:enabled="@bool/glance_appwidget_available"
+            android:exported="false"
+            android:label="@string/krold_widget_recent_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/krold_recent_history_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name="mihon.krold.widget.CategoryGridGlanceReceiver"
+            android:enabled="@bool/glance_appwidget_available"
+            android:exported="false"
+            android:label="@string/krold_widget_category_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/krold_category_grid_widget_info" />
+        </receiver>
+
     </application>
 </manifest>

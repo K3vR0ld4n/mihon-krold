@@ -34,13 +34,14 @@ import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
 import eu.kanade.tachiyomi.util.system.dpToPx
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.minus
 import mihon.core.metro.metroGraph
+import mihon.krold.sfw.SfwWidgetFilter
 import mihon.presentation.widget.di.PresentationWidgetGraph
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.updates.interactor.GetUpdates
@@ -62,6 +63,8 @@ abstract class BaseUpdatesGridGlanceWidget : GlanceAppWidget() {
     @Inject private lateinit var preferences: SecurityPreferences
 
     @Inject private lateinit var timeZoneContext: TimeZoneContext
+
+    @Inject private lateinit var sfwWidgetFilter: SfwWidgetFilter
 
     override val sizeMode = SizeMode.Exact
 
@@ -98,11 +101,13 @@ abstract class BaseUpdatesGridGlanceWidget : GlanceAppWidget() {
             }
 
             val flow = remember {
-                getUpdates
-                    .subscribe(false, dateLimit(timeZoneContext.currentTimeZone()))
-                    .map { rawData ->
-                        rawData.prepareData(context, rowCount, columnCount)
-                    }
+                combine(
+                    getUpdates.subscribe(false, dateLimit(timeZoneContext.currentTimeZone())),
+                    sfwWidgetFilter.sfwStateRevisionFlow,
+                ) { rawData, _ ->
+                    val visible = sfwWidgetFilter.filterUpdates(rawData)
+                    visible.prepareData(context, rowCount, columnCount)
+                }
             }
             val data by flow.collectAsState(initial = null)
             UpdatesWidget(
