@@ -40,8 +40,6 @@ val IncognitoModeBannerBackgroundColor
     @Composable get() = MaterialTheme.colorScheme.primary
 val IndexingBannerBackgroundColor
     @Composable get() = MaterialTheme.colorScheme.secondary
-val SfwOnlyModeBannerBackgroundColor
-    @Composable get() = MaterialTheme.colorScheme.secondaryContainer
 
 @Composable
 fun WarningBanner(
@@ -65,7 +63,6 @@ fun AppStateBanners(
     downloadedOnlyMode: Boolean,
     incognitoMode: Boolean,
     indexing: Boolean,
-    sfwOnlyMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -113,21 +110,7 @@ fun AppStateBanners(
         }.fastMap { it.measure(constraints) }
         val incognitoHeight = incognitoPlaceable.fastMaxBy { it.height }?.height ?: 0
 
-        val sfwOnlyPlaceable = subcompose(3) {
-            AnimatedVisibility(
-                visible = sfwOnlyMode,
-                enter = expandVertically(),
-                exit = shrinkVertically(),
-            ) {
-                val top = (mainInsetsTop - indexingHeight - downloadedOnlyHeight - incognitoHeight).coerceAtLeast(0)
-                SfwOnlyModeBanner(
-                    modifier = Modifier.windowInsetsPadding(WindowInsets(top = top)),
-                )
-            }
-        }.fastMap { it.measure(constraints) }
-        val sfwOnlyHeight = sfwOnlyPlaceable.fastMaxBy { it.height }?.height ?: 0
-
-        layout(constraints.maxWidth, indexingHeight + downloadedOnlyHeight + incognitoHeight + sfwOnlyHeight) {
+        layout(constraints.maxWidth, indexingHeight + downloadedOnlyHeight + incognitoHeight) {
             indexingPlaceable.fastForEach {
                 it.place(0, 0)
             }
@@ -137,26 +120,8 @@ fun AppStateBanners(
             incognitoPlaceable.fastForEach {
                 it.place(0, indexingHeight + downloadedOnlyHeight)
             }
-            sfwOnlyPlaceable.fastForEach {
-                it.place(0, indexingHeight + downloadedOnlyHeight + incognitoHeight)
-            }
         }
     }
-}
-
-@Composable
-private fun SfwOnlyModeBanner(modifier: Modifier = Modifier) {
-    Text(
-        text = stringResource(MR.strings.krold_sfw_mode_banner),
-        modifier = Modifier
-            .background(SfwOnlyModeBannerBackgroundColor)
-            .fillMaxWidth()
-            .padding(4.dp)
-            .then(modifier),
-        color = MaterialTheme.colorScheme.onSecondaryContainer,
-        textAlign = TextAlign.Center,
-        style = MaterialTheme.typography.labelMedium,
-    )
 }
 
 @Composable

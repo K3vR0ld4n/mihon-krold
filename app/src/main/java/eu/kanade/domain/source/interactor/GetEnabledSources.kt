@@ -31,11 +31,7 @@ class GetEnabledSources(
             repository.getSources(),
             sfwFilterEngine.rulesFlow,
         ) { pinnedSourceIds, enabledLanguages, (disabledSources, lastUsedSource), sources, sfwRules ->
-            val hiddenSourceIds = if (sfwRules.enabled && sfwRules.hideNsfwSources) {
-                sfwRules.nsfwSourceIds
-            } else {
-                emptySet()
-            }
+            val hiddenSourceIds = sfwRules.allHiddenSourceIds()
             sources
                 .filter { it.lang in enabledLanguages || it.isLocal() }
                 .filterNot { it.id.toString() in disabledSources }

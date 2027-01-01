@@ -90,4 +90,30 @@ class SfwFilterEngineTest {
         SfwFilterEngine.isMangaHidden(7L, 1L, emptyList(), ContentRating.Teen, listOf("Ecchi", "Comedy"), strictRules)
             .shouldBe(true)
     }
+
+    @Test
+    fun `manual hidden sources and custom tags work independently of auto toggles`() {
+        val parsed = SfwFilterEngine.parseCustomTags(" Harem, Gore ; Doujinshi \n , ")
+        parsed shouldBe setOf("harem", "gore", "doujinshi")
+
+        val rules = SfwFilterEngine.SfwRules(
+            enabled = true,
+            manualHiddenSourceIds = setOf(777L),
+            customHiddenTags = parsed,
+            hideNsfwSources = false,
+            hideByMetadata = false,
+            hideEcchiTags = false,
+            nsfwSourceIds = setOf(888L),
+        )
+
+        rules.allHiddenSourceIds() shouldBe setOf(777L)
+        SfwFilterEngine.isMangaHidden(1L, 777L, emptyList(), ContentRating.Everyone, emptyList(), rules)
+            .shouldBe(true)
+        SfwFilterEngine.isMangaHidden(2L, 888L, emptyList(), ContentRating.Everyone, emptyList(), rules)
+            .shouldBe(false)
+        SfwFilterEngine.isMangaHidden(3L, 1L, emptyList(), ContentRating.Everyone, listOf("Comedy", "Harem"), rules)
+            .shouldBe(true)
+        SfwFilterEngine.isMangaHidden(4L, 1L, emptyList(), ContentRating.Everyone, listOf("Comedy", "Sports"), rules)
+            .shouldBe(false)
+    }
 }

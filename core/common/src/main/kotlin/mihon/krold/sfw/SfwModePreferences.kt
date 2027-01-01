@@ -27,6 +27,16 @@ class SfwModePreferences(
         emptySet(),
     )
 
+    val sfwHiddenSourceIds: Preference<Set<String>> = preferenceStore.getStringSet(
+        "krold_sfw_hidden_sources",
+        emptySet(),
+    )
+
+    val sfwCustomHiddenTags: Preference<String> = preferenceStore.getString(
+        "krold_sfw_custom_hidden_tags",
+        "",
+    )
+
     val sfwHideNsfwSources: Preference<Boolean> = preferenceStore.getBoolean(
         "krold_sfw_hide_nsfw_sources",
         true,
@@ -40,10 +50,5 @@ class SfwModePreferences(
     val sfwHideEcchiTags: Preference<Boolean> = preferenceStore.getBoolean(
         "krold_sfw_hide_ecchi_tags",
         false,
-    )
-
-    val sfwShowBanner: Preference<Boolean> = preferenceStore.getBoolean(
-        "krold_sfw_show_banner",
-        true,
     )
 }

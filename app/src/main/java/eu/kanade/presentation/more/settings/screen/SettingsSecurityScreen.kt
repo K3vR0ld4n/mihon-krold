@@ -1,20 +1,37 @@
 package eu.kanade.presentation.more.settings.screen
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.tachiyomi.core.security.PrivacyPreferences
 import eu.kanade.tachiyomi.core.security.SecurityPreferences
+import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.authenticate
 import eu.kanade.tachiyomi.util.system.AuthenticatorUtil.isAuthenticationSupported
 import eu.kanade.tachiyomi.util.system.telemetryIncluded
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import mihon.app.di.appGraph
+import mihon.krold.sfw.SfwFilterEngine
 import mihon.krold.sfw.SfwModePreferences
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.domain.category.interactor.GetCategories
@@ -36,10 +53,11 @@ data object SettingsSecurityScreen : SearchableSettings {
         val securityPreferences = remember { context.appGraph.securityPreferences }
         val sfwPreferences = remember { context.appGraph.sfwModePreferences }
         val getCategories = remember { context.appGraph.getCategories }
+        val extensionManager = remember { context.appGraph.extensionManager }
         val privacyPreferences = remember { context.appGraph.privacyPreferences }
         return buildList(3) {
             add(getSecurityGroup(securityPreferences))
-            add(getSfwModeGroup(sfwPreferences, getCategories))
+            add(getSfwModeGroup(sfwPreferences, getCategories, extensionManager))
             if (!telemetryIncluded) return@buildList
             add(getFirebaseGroup(privacyPreferences))
         }
@@ -49,16 +67,91 @@ data object SettingsSecurityScreen : SearchableSettings {
     private fun getSfwModeGroup(
         sfwPreferences: SfwModePreferences,
         getCategories: GetCategories,
+        extensionManager: ExtensionManager,
     ): Preference.PreferenceGroup {
         val context = LocalContext.current
+        val scope = rememberCoroutineScope()
         val authSupported = remember { context.isAuthenticationSupported() }
         val sfwEnabled by sfwPreferences.sfwModeEnabled.collectAsState()
+        val customHiddenTags by sfwPreferences.sfwCustomHiddenTags.collectAsState()
+        var showCustomTagsDialog by remember { mutableStateOf(false) }
+
         val categories by remember { getCategories.subscribe() }.collectAsState(initial = emptyList())
         val categoryEntries = remember(categories) {
             categories
                 .filterNot { it.isSystemCategory }
                 .associate { it.id.toString() to it.name }
         }
+
+        val loadedExtensions by remember { extensionManager.loadedExtensionsFlow }.collectAsState(initial = emptyList())
+        val sourceEntries = remember(loadedExtensions) {
+            loadedExtensions
+                .flatMap { it.sources }
+                .distinctBy { it.id }
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                .associate { source ->
+                    source.id.toString() to "${source.name} (${source.lang.uppercase()})"
+                }
+        }
+
+        if (showCustomTagsDialog) {
+            var draft by remember(customHiddenTags) { mutableStateOf(customHiddenTags) }
+            AlertDialog(
+                onDismissRequest = { showCustomTagsDialog = false },
+                title = { Text(stringResource(MR.strings.krold_sfw_mode_custom_tags)) },
+                text = {
+                    Column {
+                        Text(
+                            text = stringResource(MR.strings.krold_sfw_mode_custom_tags_dialog_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            placeholder = { Text("ecchi, harem, doujinshi, gore") },
+                            minLines = 2,
+                            maxLines = 4,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val normalized = SfwFilterEngine.parseCustomTags(draft).joinToString(", ")
+                            val oldSet = SfwFilterEngine.parseCustomTags(customHiddenTags)
+                            val newSet = SfwFilterEngine.parseCustomTags(normalized)
+                            val removed = oldSet - newSet
+                            scope.launch {
+                                val allowed = if (sfwEnabled && removed.isNotEmpty()) {
+                                    (context as FragmentActivity).authenticate(
+                                        title = context.stringResource(MR.strings.krold_sfw_mode_auth_settings_title),
+                                    )
+                                } else {
+                                    true
+                                }
+                                if (allowed) {
+                                    sfwPreferences.sfwCustomHiddenTags.set(normalized)
+                                    showCustomTagsDialog = false
+                                }
+                            }
+                        },
+                    ) {
+                        Text(stringResource(MR.strings.action_ok))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCustomTagsDialog = false }) {
+                        Text(stringResource(MR.strings.action_cancel))
+                    }
+                },
+            )
+        }
+
+        val customTagsSubtitle = customHiddenTags.takeIf { it.isNotBlank() }
+            ?: stringResource(MR.strings.none)
 
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.krold_sfw_mode_group_title),
@@ -93,6 +186,27 @@ data object SettingsSecurityScreen : SearchableSettings {
                             true
                         }
                     },
+                ),
+                Preference.PreferenceItem.MultiSelectListPreference(
+                    preference = sfwPreferences.sfwHiddenSourceIds,
+                    entries = sourceEntries,
+                    title = stringResource(MR.strings.krold_sfw_mode_hidden_sources),
+                    visible = sourceEntries.isNotEmpty(),
+                    onValueChanged = { newValue ->
+                        val removed = sfwPreferences.sfwHiddenSourceIds.get() - newValue
+                        if (sfwEnabled && removed.isNotEmpty()) {
+                            (context as FragmentActivity).authenticate(
+                                title = context.stringResource(MR.strings.krold_sfw_mode_auth_settings_title),
+                            )
+                        } else {
+                            true
+                        }
+                    },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.krold_sfw_mode_custom_tags),
+                    subtitle = customTagsSubtitle,
+                    onClick = { showCustomTagsDialog = true },
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = sfwPreferences.sfwHideNsfwSources,
@@ -135,10 +249,6 @@ data object SettingsSecurityScreen : SearchableSettings {
                             true
                         }
                     },
-                ),
-                Preference.PreferenceItem.SwitchPreference(
-                    preference = sfwPreferences.sfwShowBanner,
-                    title = stringResource(MR.strings.krold_sfw_mode_show_banner),
                 ),
                 Preference.PreferenceItem.InfoPreference(
                     title = stringResource(

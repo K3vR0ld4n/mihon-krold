@@ -29,11 +29,22 @@ class SfwFilterEngine(
         val enabled: Boolean = false,
         val hiddenCategoryIds: Set<Long> = emptySet(),
         val hiddenMangaIds: Set<Long> = emptySet(),
+        val manualHiddenSourceIds: Set<Long> = emptySet(),
+        val customHiddenTags: Set<String> = emptySet(),
         val hideNsfwSources: Boolean = true,
         val hideByMetadata: Boolean = true,
         val hideEcchiTags: Boolean = false,
         val nsfwSourceIds: Set<Long> = emptySet(),
-    )
+    ) {
+        fun allHiddenSourceIds(): Set<Long> {
+            if (!enabled) return emptySet()
+            return if (hideNsfwSources) {
+                nsfwSourceIds + manualHiddenSourceIds
+            } else {
+                manualHiddenSourceIds
+            }
+        }
+    }
 
     private val nsfwSourceIdsFlow: Flow<Set<Long>> = extensionManager.loadedExtensionsFlow
         .map { extensions ->
@@ -47,6 +58,13 @@ class SfwFilterEngine(
         .onStart { emit(emptySet()) }
         .distinctUntilChanged()
 
+    private val manualSelectionsFlow: Flow<Triple<Set<String>, Set<String>, Set<String>>> = combine(
+        preferences.sfwHiddenCategoryIds.changes(),
+        preferences.sfwHiddenMangaIds.changes(),
+        preferences.sfwHiddenSourceIds.changes(),
+        ::Triple,
+    )
+
     private val toggleFlagsFlow: Flow<Triple<Boolean, Boolean, Boolean>> = combine(
         preferences.sfwHideNsfwSources.changes(),
         preferences.sfwHideByMetadata.changes(),
@@ -56,15 +74,17 @@ class SfwFilterEngine(
 
     val rulesFlow: Flow<SfwRules> = combine(
         preferences.sfwModeEnabled.changes(),
-        preferences.sfwHiddenCategoryIds.changes(),
-        preferences.sfwHiddenMangaIds.changes(),
+        manualSelectionsFlow,
+        preferences.sfwCustomHiddenTags.changes(),
         toggleFlagsFlow,
         nsfwSourceIdsFlow,
-    ) { enabled, rawCats, rawMangas, (hideSources, hideMeta, hideEcchi), nsfwSources ->
+    ) { enabled, (rawCats, rawMangas, rawSources), rawCustomTags, (hideSources, hideMeta, hideEcchi), nsfwSources ->
         SfwRules(
             enabled = enabled,
             hiddenCategoryIds = rawCats.mapNotNullTo(mutableSetOf()) { it.toLongOrNull() },
             hiddenMangaIds = rawMangas.mapNotNullTo(mutableSetOf()) { it.toLongOrNull() },
+            manualHiddenSourceIds = rawSources.mapNotNullTo(mutableSetOf()) { it.toLongOrNull() },
+            customHiddenTags = parseCustomTags(rawCustomTags),
             hideNsfwSources = hideSources,
             hideByMetadata = hideMeta,
             hideEcchiTags = hideEcchi,
@@ -141,6 +161,17 @@ class SfwFilterEngine(
             "sexual violence",
         )
 
+        private val CUSTOM_TAG_DELIMITERS = Regex("[,;\\n]+")
+
+        fun parseCustomTags(raw: String): Set<String> {
+            if (raw.isBlank()) return emptySet()
+            return raw.split(CUSTOM_TAG_DELIMITERS)
+                .asSequence()
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        }
+
         fun isMangaHidden(
             mangaId: Long,
             sourceId: Long,
@@ -152,16 +183,21 @@ class SfwFilterEngine(
             if (!rules.enabled) return false
             if (mangaId in rules.hiddenMangaIds) return true
             if (categoryIds.any { it in rules.hiddenCategoryIds }) return true
+            if (sourceId in rules.manualHiddenSourceIds) return true
             if (rules.hideNsfwSources && sourceId in rules.nsfwSourceIds) return true
+
+            val normalizedTags = genres.orEmpty()
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+
+            if (rules.customHiddenTags.isNotEmpty() && normalizedTags.any { it in rules.customHiddenTags }) {
+                return true
+            }
 
             if (rules.hideByMetadata) {
                 if (contentRating == ContentRating.Adults) return true
                 if (rules.hideEcchiTags && contentRating == ContentRating.Mature) return true
 
-                val normalizedTags = genres.orEmpty()
-                    .asSequence()
-                    .map { it.trim().lowercase() }
-                    .filter { it.isNotEmpty() }
                 if (normalizedTags.any { it in NSFW_TAGS }) return true
                 if (rules.hideEcchiTags && normalizedTags.any { it in ECCHI_TAGS }) return true
             }

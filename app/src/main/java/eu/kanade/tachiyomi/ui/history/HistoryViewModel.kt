@@ -97,12 +97,14 @@ class HistoryViewModel(
                 if (!sfwRules.enabled) {
                     items
                 } else {
+                    val hiddenSources = sfwRules.allHiddenSourceIds()
+                    val needsMetadataLookup = sfwRules.hideByMetadata || sfwRules.customHiddenTags.isNotEmpty()
                     items.filterNot { entry ->
                         when {
                             entry.mangaId in hiddenLibraryIds -> true
                             entry.mangaId in sfwRules.hiddenMangaIds -> true
-                            sfwRules.hideNsfwSources && entry.coverData.sourceId in sfwRules.nsfwSourceIds -> true
-                            sfwRules.hideByMetadata -> {
+                            entry.coverData.sourceId in hiddenSources -> true
+                            needsMetadataLookup -> {
                                 val manga = getManga.await(entry.mangaId)
                                 manga != null && sfwFilterEngine.isHidden(manga, emptyList(), sfwRules)
                             }
